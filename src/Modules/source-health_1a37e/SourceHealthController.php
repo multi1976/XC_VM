@@ -41,7 +41,7 @@ class SourceHealthController extends BaseAjaxController {
 		$GLOBALS['_TITLE'] = 'Source Audit';
 		LayoutRenderer::renderHeader('admin');
 		try {
-			$rBody = SourceAuditPage::render(['status' => RequestManager::get('status', 'problems'), 'host' => RequestManager::get('host', ''), 'q' => RequestManager::get('q', ''), 'view' => RequestManager::get('view', ''), 'level' => RequestManager::get('level', '')], time());
+			$rBody = SourceAuditPage::render(['status' => RequestManager::get('status', 'problems'), 'host' => RequestManager::get('host', ''), 'q' => RequestManager::get('q', ''), 'view' => RequestManager::get('view', ''), 'level' => RequestManager::get('level', ''), 'verdict' => RequestManager::get('verdict', '')], time());
 		} catch (\Throwable $e) {
 			error_log('source-health audit: ' . $e->getMessage());
 			$rBody = '<p class="text-danger mb-0">The audit could not be shown: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES) . '</p>';
