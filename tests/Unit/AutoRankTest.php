@@ -86,6 +86,20 @@ final class AutoRankTest extends TestCase {
 		$this->assertSame('same', AutoRank::verdict($o(0, 0, 3600), $n(0, 0, 0, 2, 2)));
 		$this->assertSame('idle', AutoRank::verdict($o(0, 0, 0), $n(0, 0, 0)));                          // nobody watched it that day
 		$this->assertSame('unknown', AutoRank::verdict($o(3, 1, 0), $n(0, 0, 0)));
+		// Giallo, DAZN 2 ES: nothing ran, the one proposed failed its probes, but the one
+		// it would have replaced was off by Source Audit already: no worse, both bad.
+		$this->assertSame('both_failed', AutoRank::verdict($o(0, 0, 0), $n(0, 0, 0, 0, 12), true));
+		$this->assertTrue(AutoRank::oldWasOff('the next in line, #2, is dead by Source Audit'));
+		$this->assertFalse(AutoRank::oldWasOff('ranks 36 against 10 for the first'));
+
+		// A dead next in line gives way only to a source that has proven itself.
+		$rC = 'http://c.example/live/u/p/3.ts';
+		$rAuditNext = [md5(self::B) => ['status' => 'dead']];
+		$rUnproven = [self::row(0, self::A, 70, 'high'), self::row(1, self::B, 60, 'high'), self::row(2, $rC, null, 'none', 0, 0)];
+		$this->assertSame(0, AutoRank::decide($rUnproven, $rAuditNext, null, $t)['state']['pending_count']);
+		$rProven = [self::row(0, self::A, 70, 'high'), self::row(1, self::B, 60, 'high'), self::row(2, $rC, 65, 'high')];
+		$rP = AutoRank::decide($rProven, $rAuditNext, AutoRank::decide($rProven, $rAuditNext, null, $t)['state'], $t + 1800);
+		$this->assertSame('order', $rP['decision']['kind']);
 	}
 
 	public function testRunRecordsWithoutTouchingTheStreamAndReadsTheDayAfter(): void {
@@ -124,6 +138,10 @@ final class AutoRankTest extends TestCase {
 			$this->assertSame(1, AutoRank::run($rLater)['outcomes']);
 			$this->assertSame('idle', $rDb->fetchValue('SELECT `verdict` FROM `source_health_rank_decisions` WHERE `stream_id` = 1'));
 			$this->assertStringContainsString('not used', SourceAuditPage::render(['view' => 'rank'], $rLater));
+			// The counters filter the table.
+			$this->assertStringContainsString('href="./source_audit?view=rank&amp;verdict=hurt"', SourceAuditPage::render(['view' => 'rank'], $rLater));
+			$this->assertStringContainsString('Nothing with this verdict', SourceAuditPage::render(['view' => 'rank', 'verdict' => 'hurt'], $rLater));
+			$this->assertStringContainsString('>not used</span>', SourceAuditPage::render(['view' => 'rank', 'verdict' => 'idle'], $rLater));
 
 			$rDb->query('DELETE FROM `streams` WHERE `id` = 1');
 			AutoRank::run($rLater + 60);

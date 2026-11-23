@@ -299,7 +299,10 @@ final class AutoRank {
 			$rNew1 = $rByIndex[$rOrder[1]];
 			$rGroup = (string) ($rFirst['profile'] ?? '') ?: $rMain;
 			if ((int) $rNew1['index'] !== (int) $rNow1['index'] && !$rOff($rNew1)) {
-				if ($rOff($rNow1)) {
+				// A dead or down next in line gives way only to a source that has
+				// proven itself (eligible as for the first place): putting an
+				// unmeasured one there swaps one unknown for another.
+				if ($rOff($rNow1) && self::ineligible($rNew1, $rAudit) === null) {
 					$rKind = 'order';
 					$rReason = 'the next in line, #' . ($rNow1['index'] + 1) . ', is ' . $rAudit[md5(trim((string) $rNow1['source']))]['status'] . ' by Source Audit';
 				} elseif ($rGroup !== '' && ($rNow1['profile'] ?? '') !== '' && $rNow1['profile'] !== $rGroup && ($rNew1['profile'] ?? '') === $rGroup
@@ -361,14 +364,16 @@ final class AutoRank {
 	 * @param array{incidents:?int, start_fails:?int, uptime:?int} $rOld
 	 * @param array{incidents:?int, start_fails:?int, uptime:?int, probe_ok:?int, probe_total:?int} $rNew
 	 */
-	public static function verdict(array $rOld, array $rNew): string {
+	public static function verdict(array $rOld, array $rNew, bool $rOldOff = false): string {
 		$rOldFails = (int) ($rOld['incidents'] ?? 0) + (int) ($rOld['start_fails'] ?? 0);
 		$rNewFails = (int) ($rNew['incidents'] ?? 0) + (int) ($rNew['start_fails'] ?? 0);
 		$rOldUp = (int) ($rOld['uptime'] ?? 0);
 		$rNewUp = (int) ($rNew['uptime'] ?? 0);
 		$rProbes = (int) ($rNew['probe_total'] ?? 0);
 		if ($rOldFails === 0 && $rOldUp === 0 && $rNewUp === 0 && $rNewFails === 0) {
-			return $rProbes > 0 && (int) $rNew['probe_ok'] * 2 < $rProbes ? 'hurt' : 'idle';
+			// Nothing ran: only the probes of the proposed one speak. Failing ones
+			// in place of a source Source Audit found off are no worse than it.
+			return $rProbes > 0 && (int) $rNew['probe_ok'] * 2 < $rProbes ? ($rOldOff ? 'both_failed' : 'hurt') : 'idle';
 		}
 		$rRate = static fn (int $rFails, int $rUp): float => $rFails / (max($rUp, self::RATE_FLOOR_SEC) / 3600);
 		$rNewSeen = $rNewUp > 0 || $rNewFails > 0 || $rProbes > 0;
@@ -393,8 +398,14 @@ final class AutoRank {
 		}
 		return self::verdict(
 			['incidents' => $r['old_incidents'], 'start_fails' => $r['old_start_fails'], 'uptime' => $r['old_uptime']],
-			['incidents' => $r['new_incidents'], 'start_fails' => $r['new_start_fails'] ?? 0, 'uptime' => $r['new_uptime'], 'probe_ok' => $r['new_probe_ok'], 'probe_total' => $r['new_probe_total']]
+			['incidents' => $r['new_incidents'], 'start_fails' => $r['new_start_fails'] ?? 0, 'uptime' => $r['new_uptime'], 'probe_ok' => $r['new_probe_ok'], 'probe_total' => $r['new_probe_total']],
+			self::oldWasOff((string) ($r['reason'] ?? ''))
 		);
+	}
+
+	/** Was the source replaced off by Source Audit when the record was made? Read from its reason. PURE. */
+	public static function oldWasOff(string $rReason): bool {
+		return str_contains($rReason, 'by Source Audit');
 	}
 
 	/** Records whose day has passed: read the day since and keep the verdict. */
@@ -421,7 +432,8 @@ final class AutoRank {
 			$rNew = $rByHash[$d['new_hash']] ?? null;
 			$rV = ($rOld === null || $rNew === null) ? 'gone' : self::verdict(
 				['incidents' => (int) $rOld['incidents'], 'start_fails' => (int) $rOld['start_fails'], 'uptime' => (int) $rOld['uptime_sec']],
-				['incidents' => (int) $rNew['incidents'], 'start_fails' => (int) $rNew['start_fails'], 'uptime' => (int) $rNew['uptime_sec'], 'probe_ok' => (int) ($rNew['probe_ok'] ?? 0), 'probe_total' => (int) ($rNew['probe_total'] ?? 0)]
+				['incidents' => (int) $rNew['incidents'], 'start_fails' => (int) $rNew['start_fails'], 'uptime' => (int) $rNew['uptime_sec'], 'probe_ok' => (int) ($rNew['probe_ok'] ?? 0), 'probe_total' => (int) ($rNew['probe_total'] ?? 0)],
+				self::oldWasOff((string) ($d['reason'] ?? ''))
 			);
 			self::db()->query(
 				'UPDATE `source_health_rank_decisions` SET `outcome_at` = ?, `old_incidents` = ?, `old_uptime` = ?, `old_start_fails` = ?, `new_incidents` = ?, `new_uptime` = ?, `new_start_fails` = ?, `new_probe_ok` = ?, `new_probe_total` = ?, `failovers` = ?, `profile_switches` = ?, `verdict` = ? WHERE `id` = ?',

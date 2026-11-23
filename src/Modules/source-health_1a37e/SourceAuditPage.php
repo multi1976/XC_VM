@@ -78,7 +78,7 @@ final class SourceAuditPage {
 			return $rTabs . self::streams($rRows, $rQuery) . self::actionScript();
 		}
 		if ($rView === 'rank') {
-			return $rTabs . self::autoRank($rNow);
+			return $rTabs . self::autoRank($rNow, (string) ($rQuery['verdict'] ?? ''));
 		}
 		if ($rView === 'find') {
 			return $rTabs . self::find($rRows, $rQuery, $rState, $rAccounts, $rNow);
@@ -390,7 +390,7 @@ JS;
 	];
 
 	/** The Auto-rank view: what shadow mode would have changed, and how it turned out. */
-	private static function autoRank(int $rNow): string {
+	private static function autoRank(int $rNow, string $rFilter = ''): string {
 		$h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
 		$rFrom = $rNow - 7 * 86400;
 		$rRows = AutoRank::decisions($rFrom);
@@ -420,14 +420,21 @@ JS;
 			}
 		}
 		unset($r);
-		$rHtml .= '<div class="d-flex flex-wrap gap-2 mb-3"><span class="badge bg-label-primary p-2">Recorded, last 7 days: ' . count($rRows) . '</span>'
-			. '<span class="badge bg-label-info p-2" title="less than a day old">Waiting a day: ' . $rOpen . '</span>';
+		// The counters filter the table: one click shows only that verdict.
+		$rFilter = $rFilter === 'waiting' || isset(self::RANK_VERDICTS[$rFilter]) ? $rFilter : '';
+		$rChip = static fn (string $rKey, string $rClass, string $rText, string $rTitle = ''): string => '<a href="./source_audit?view=rank' . ($rKey !== '' ? '&amp;verdict=' . $rKey : '') . '" class="badge ' . $rClass . ' p-2 text-decoration-none'
+			. ($rFilter === $rKey ? ' border border-2 border-dark' : '') . '"' . ($rTitle !== '' ? ' title="' . $h($rTitle) . '"' : '') . '>' . $h($rText) . '</a>';
+		$rHtml .= '<div class="d-flex flex-wrap gap-2 mb-3">' . $rChip('', 'bg-label-primary', 'Recorded, last 7 days: ' . count($rRows))
+			. $rChip('waiting', 'bg-label-info', 'Waiting a day: ' . $rOpen, 'less than a day old');
 		foreach (self::RANK_VERDICTS as $rKey => [$rLabel, $rBadge, $rWhat]) {
-			$rHtml .= '<span class="badge ' . $rBadge . ' p-2" title="' . $h($rWhat) . '">' . $h(ucfirst($rLabel)) . ': ' . $rCount[$rKey] . '</span>';
+			$rHtml .= $rChip($rKey, $rBadge, ucfirst($rLabel) . ': ' . $rCount[$rKey], $rWhat);
 		}
 		$rHtml .= '</div>';
+		if ($rFilter !== '') {
+			$rRows = array_values(array_filter($rRows, static fn (array $r): bool => $rFilter === 'waiting' ? $r['verdict'] === null : $r['verdict'] === $rFilter));
+		}
 		if ($rRows === []) {
-			return $rHtml . '<p class="text-muted mb-0">Nothing recorded yet. The first records come after two evaluations of a stream, about an hour after the module starts evaluating.</p>';
+			return $rHtml . '<p class="text-muted mb-0">' . ($rFilter !== '' ? 'Nothing with this verdict in the last 7 days.</p>' : 'Nothing recorded yet. The first records come after two evaluations of a stream, about an hour after the module starts evaluating.</p>');
 		}
 		$rHtml .= '<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>When</th><th>Stream</th><th>Proposal</th><th>Why</th>'
 			. '<th class="text-center" title="Source Health score of the first source / the proposed one">Scores</th><th title="how the two did in the day after">The day after</th><th>Verdict</th></tr></thead><tbody>';
@@ -465,7 +472,8 @@ JS;
 				. ($rProfileChange && !$rIsOrder ? '<br><span class="badge bg-label-warning" title="players re-initialise their decoder at this switch">profile change ' . $h($r['old_profile'] . '→' . $r['new_profile']) . '</span>' : '')
 				. (($r['order_after'] ?? '') !== '' ? '<br><span class="text-muted">order: ' . $h(str_replace(',', ', ', (string) $r['order_after'])) . ' (now ' . $h(str_replace(',', ', ', (string) $r['order_before'])) . ')</span>' : '') . '</small></td>'
 				. '<td><small>' . $h($r['reason'])
-				. (!$rIsOrder && (($r['new_score'] !== null && (int) $r['new_score'] < AutoRank::MIN_SCORE) || (float) $r['new_value'] <= (float) $r['old_value'])
+				. ((!$rIsOrder && (($r['new_score'] !== null && (int) $r['new_score'] < AutoRank::MIN_SCORE) || (float) $r['new_value'] <= (float) $r['old_value']))
+					|| ($rIsOrder && AutoRank::oldWasOff((string) $r['reason']) && ($r['new_score'] === null || (int) $r['new_score'] < AutoRank::MIN_SCORE))
 					? '<br><span class="badge bg-label-secondary" title="recorded under the first rules: a source scoring under ' . AutoRank::MIN_SCORE . ', or ranking below the first, is no longer proposed">not proposed today</span>' : '')
 				. '</small></td>'
 				. '<td class="text-center"><small>' . ($r['old_score'] === null ? '–' : (int) $r['old_score']) . ' → <strong>' . ($r['new_score'] === null ? '–' : (int) $r['new_score']) . '</strong></small></td>'
