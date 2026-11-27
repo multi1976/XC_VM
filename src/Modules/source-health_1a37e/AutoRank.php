@@ -45,6 +45,11 @@ final class AutoRank {
 	public const CONFIRM = 2;
 	public const MIN_INTERVAL_SEC = 6 * 3600;
 	public const MIN_ON_AIR_SEC = 3600;
+	/** Most changes applied in one run, once the operator lets auto-rank apply them. */
+	public const APPLY_PER_RUN = 10;
+	/** "Partly helped" allows the proposed source this many failures in the day; past it, both failed. */
+	public const PARTLY_FAILS = 3;
+	public const SETTING_APPLY = 'autorank_apply';
 	public const MIN_PROBES_OK = 3;
 	/** A source scoring under this is never put first, not even in place of a dead one: it would only trade one failure for another. */
 	public const MIN_SCORE = 30;
@@ -70,6 +75,8 @@ final class AutoRank {
 		usort($rDue, static fn (array $a, array $b): int => (int) ($rStates[$a['id']]['last_eval'] ?? 0) <=> (int) ($rStates[$b['id']]['last_eval'] ?? 0));
 		$rEvaluated = 0;
 		$rRecorded = 0;
+		$rApplied = 0;
+		$rApply = self::applying();
 		foreach (array_slice($rDue, 0, self::EVAL_PER_RUN) as $rStream) {
 			if (microtime(true) - $rStarted > self::BUDGET_SEC) {
 				break;
@@ -79,15 +86,42 @@ final class AutoRank {
 			$rResult = self::decide($rRows, $rAudit, $rStates[$rStream['id']] ?? null, $rNow);
 			self::saveState($rStream['id'], $rResult['state'], $rNow);
 			if ($rResult['decision'] !== null) {
-				self::record($rStream['id'], $rResult['decision'], $rNow);
+				$rID = self::record($rStream['id'], $rResult['decision'], $rNow);
 				$rRecorded++;
+				if ($rApply && $rApplied < self::APPLY_PER_RUN && self::safe($rResult['decision'])) {
+					$rAfter = array_map(static fn (string $i): string => $rSources[(int) $i - 1] ?? '', explode(',', $rResult['decision']['order_after']));
+					$rBatch = SourceActions::rank($rStream['id'], $rSources, $rAfter, $rNow);
+					if ($rBatch !== null) {
+						self::db()->query('UPDATE `source_health_rank_decisions` SET `applied_batch` = ? WHERE `id` = ?', $rBatch, $rID);
+						$rApplied++;
+					}
+				}
 			}
 			$rEvaluated++;
 		}
 		$rOutcomes = self::outcomes($rNow, $rStarted);
 		self::db()->query('DELETE FROM `source_health_rank_decisions` WHERE `decided_at` < ?', $rNow - self::KEEP_SEC);
 		self::db()->query('DELETE r FROM `source_health_rank_state` r LEFT JOIN `streams` s ON s.`id` = r.`stream_id` WHERE s.`id` IS NULL');
-		return ['evaluated' => $rEvaluated, 'recorded' => $rRecorded, 'outcomes' => $rOutcomes];
+		return ['evaluated' => $rEvaluated, 'recorded' => $rRecorded, 'applied' => $rApplied, 'outcomes' => $rOutcomes];
+	}
+
+	/**
+	 * May this record be applied? Only when the source it replaces, first or
+	 * next in line, was dead or down by Source Audit: a better order there
+	 * cannot be worse than trying a source that is off. A choice between two
+	 * working sources, or by profile alone, stays a record. PURE.
+	 */
+	public static function safe(array $rDecision): bool {
+		return self::oldWasOff((string) ($rDecision['reason'] ?? ''));
+	}
+
+	/** Has the operator let auto-rank apply its safe changes? */
+	public static function applying(): bool {
+		return (string) self::db()->fetchValue('SELECT `value` FROM `source_health_settings` WHERE `name` = ?', self::SETTING_APPLY) === '1';
+	}
+
+	public static function setApplying(bool $rOn): void {
+		self::db()->query('INSERT INTO `source_health_settings` (`name`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)', self::SETTING_APPLY, $rOn ? '1' : '0');
 	}
 
 	/** The Source Health rows of one stream over [$rFrom, $rTo], as the report computes them. */
@@ -357,6 +391,8 @@ final class AutoRank {
 	 *   helped       the first failed, the proposed one was seen working;
 	 *   hurt         the proposed one failed, and the first did not, or the
 	 *                proposed one failed at over twice the first one's rate;
+	 *   partly       the first never got on air, the proposed one did, passed
+	 *                its probes and failed at most PARTLY_FAILS times;
 	 *   both_failed  both failed;
 	 *   same         neither failed;
 	 *   unknown      the first failed, the proposed one was not seen at all.
@@ -382,6 +418,9 @@ final class AutoRank {
 		return match (true) {
 			!$rNewSeen                                                             => $rOldBad ? 'unknown' : 'same',
 			$rOldBad && $rNewWorks                                                 => 'helped',
+			// The first never got on air, the proposed one did and passed its probes:
+			// not a working source, but clearly the better of the two.
+			$rOldBad && $rOldUp === 0 && $rNewUp > 0 && $rNewFails <= self::PARTLY_FAILS && ($rProbes === 0 || (int) $rNew['probe_ok'] * 2 >= $rProbes) => 'partly',
 			!$rNewWorks && (!$rOldBad || $rRate($rNewFails, $rNewUp) > 2 * $rRate($rOldFails, $rOldUp)) => 'hurt',
 			$rOldBad                                                               => 'both_failed',
 			default                                                                => 'same',
@@ -487,13 +526,14 @@ final class AutoRank {
 		);
 	}
 
-	private static function record(int $rStreamID, array $d, int $rNow): void {
+	private static function record(int $rStreamID, array $d, int $rNow): int {
 		self::db()->query(
 			'INSERT INTO `source_health_rank_decisions` (`stream_id`, `decided_at`, `kind`, `old_hash`, `new_hash`, `old_index`, `new_index`, `old_score`, `new_score`, `old_value`, `new_value`, `old_profile`, `new_profile`, `order_before`, `order_after`, `reason`, `on_air`) '
 			. 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 			$rStreamID, $rNow, $d['kind'], $d['old_hash'], $d['new_hash'], $d['old_index'], $d['new_index'], $d['old_score'], $d['new_score'], round($d['old_value'], 1), round($d['new_value'], 1),
 			$d['old_profile'], $d['new_profile'], mb_substr($d['order_before'], 0, 190), mb_substr($d['order_after'], 0, 190), mb_substr($d['reason'], 0, 255), $d['on_air'] ? 1 : 0
 		);
+		return (int) self::db()->fetchValue('SELECT MAX(`id`) FROM `source_health_rank_decisions` WHERE `stream_id` = ? AND `decided_at` = ?', $rStreamID, $rNow);
 	}
 
 	/**

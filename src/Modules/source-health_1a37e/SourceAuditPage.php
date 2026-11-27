@@ -25,7 +25,7 @@ final class SourceAuditPage {
 		$rTabs = '<ul class="nav nav-tabs mb-3"><li class="nav-item"><a class="nav-link' . ($rView === 'sources' ? ' active' : '') . '" href="./source_audit">Sources</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'streams' ? ' active' : '') . '" href="./source_audit?view=streams">Streams</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'find' ? ' active' : '') . '" href="./source_audit?view=find">Find sources</a></li>'
-			. '<li class="nav-item"><a class="nav-link' . ($rView === 'rank' ? ' active' : '') . '" href="./source_audit?view=rank">Auto-rank <span class="badge bg-label-secondary">shadow</span></a></li>'
+			. '<li class="nav-item"><a class="nav-link' . ($rView === 'rank' ? ' active' : '') . '" href="./source_audit?view=rank">Auto-rank ' . (AutoRank::applying() ? '<span class="badge bg-label-success">safe changes on</span>' : '<span class="badge bg-label-secondary">shadow</span>') . '</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'accounts' ? ' active' : '') . '" href="./source_audit?view=accounts">Provider accounts</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'changes' ? ' active' : '') . '" href="./source_audit?view=changes">Changes &amp; undo</a></li></ul>';
 		if ($rView === 'accounts') {
@@ -380,6 +380,7 @@ JS;
 
 	/** Verdict => [label, badge class, what it means]. */
 	private const RANK_VERDICTS = [
+		'partly'      => ['partly helped', 'bg-label-success', 'the first source never got on air; the proposed one did and passed its probes, but did not hold: the better of two weak sources'],
 		'helped'      => ['would have helped', 'bg-label-success', 'the first source failed in the day after, the proposed one was seen working (at most one failure an hour on air, most probes passed)'],
 		'hurt'        => ['would have hurt', 'bg-label-danger', 'the proposed source failed in the day after while the first did not, or failed at over twice its rate'],
 		'both_failed' => ['both failed', 'bg-label-warning', 'both sources failed in the day after: a better order would not have saved the stream, it needs another source (Find sources)'],
@@ -395,7 +396,18 @@ JS;
 		$rFrom = $rNow - 7 * 86400;
 		$rRows = AutoRank::decisions($rFrom);
 		$rCov = AutoRank::coverage($rNow);
-		$rHtml = '<div class="alert alert-secondary small mb-3"><strong>Shadow mode: nothing is changed.</strong> Every stream with two sources or more is evaluated about every '
+		$rApplying = AutoRank::applying();
+		$rHtml = '<div class="d-flex flex-wrap align-items-center gap-3 mb-3 p-3 border rounded' . ($rApplying ? ' border-success' : '') . '"><div class="form-check form-switch mb-0">'
+			. '<input class="form-check-input" type="checkbox" id="sa-autorank-apply"' . ($rApplying ? ' checked' : '') . '>'
+			. '<label class="form-check-label fw-semibold" for="sa-autorank-apply">Apply safe changes</label></div>'
+			. '<div class="small text-muted flex-grow-1">' . ($rApplying ? '<span class="text-success fw-semibold">On.</span> ' : '<span class="fw-semibold">Off: shadow mode, nothing is changed.</span> ')
+			. 'When on, a record is applied only when the source it replaces, the first or the next in line, is dead or down by Source Audit: the stream\'s sources are put in the proposed order, at most '
+			. AutoRank::APPLY_PER_RUN . ' streams a run. The source on air is never cut: the new order takes effect at the next failover or restart. Each change is in <a href="./source_audit?view=changes">Changes &amp; undo</a> for a week. '
+			. 'A choice between two working sources, or by profile alone, is still only recorded.</div></div>'
+			. '<script>document.getElementById("sa-autorank-apply").addEventListener("change",function(e){var c=e.target;c.disabled=true;'
+			. 'jQuery.post("./api?action=source_audit_autorank",{apply:c.checked?"1":"0"},function(r){if(!r||r.result===false){c.checked=!c.checked;alert("Could not change the switch.");c.disabled=false;return;}location.reload();},"json")'
+			. '.fail(function(){c.checked=!c.checked;c.disabled=false;alert("Could not change the switch.");});});</script>';
+		$rHtml .= '<div class="alert alert-secondary small mb-3"><strong>How records are made.</strong> Every stream with two sources or more is evaluated about every '
 			. intdiv(AutoRank::EVAL_EVERY_SEC, 60) . ' minutes with its Source Health scores. A change is recorded when a source further down is clearly better than the first: '
 			. 'it has enough data (medium confidence or better, an hour on air or ' . AutoRank::MIN_PROBES_OK . ' good probes), a score of ' . AutoRank::MIN_SCORE . ' or more, ranks above the first, Source Audit does not find it dead or down, and either the first source is dead or down by Source Audit or the other one ranks '
 			. (int) AutoRank::MARGIN . ' points higher. The same proposal must come out ' . AutoRank::CONFIRM . ' evaluations in a row, a stream gets at most one record every '
@@ -469,6 +481,7 @@ JS;
 				. '<td><small>' . ($rIsOrder ? '<span class="badge bg-label-info" title="the first source stays; the one a drop falls back on changes">next in line</span> ' : '<span class="badge bg-label-primary">first</span> ')
 				. $rLabel((string) $r['new_hash'], (int) $r['new_index'], (string) ($r['new_profile'] ?? '')) . '<br><span class="text-muted">instead of</span> ' . $rLabel((string) $r['old_hash'], (int) $r['old_index'], (string) ($r['old_profile'] ?? ''))
 				. ((int) $r['on_air'] === 1 ? ' <span class="badge bg-label-success" title="the first source was on air when this was recorded">on air</span>' : '')
+				. (($r['applied_batch'] ?? null) !== null ? ' <a href="./source_audit?view=changes" class="badge bg-success text-decoration-none" title="auto-rank put the sources in this order; undo it in Changes &amp; undo">applied</a>' : '')
 				. ($rProfileChange && !$rIsOrder ? '<br><span class="badge bg-label-warning" title="players re-initialise their decoder at this switch">profile change ' . $h($r['old_profile'] . '→' . $r['new_profile']) . '</span>' : '')
 				. (($r['order_after'] ?? '') !== '' ? '<br><span class="text-muted">order: ' . $h(str_replace(',', ', ', (string) $r['order_after'])) . ' (now ' . $h(str_replace(',', ', ', (string) $r['order_before'])) . ')</span>' : '') . '</small></td>'
 				. '<td><small>' . $h($r['reason'])
@@ -652,10 +665,11 @@ JS;
 				. '<td>' . match ($r['action']) {
 					'delete' => '<span class="badge bg-label-danger">deleted</span>',
 					'add'    => '<span class="badge bg-label-success">added</span>',
+					'rank'   => '<span class="badge bg-label-primary">reordered by auto-rank</span>',
 					default  => '<span class="badge bg-label-warning">moved to end</span>',
 				} . '</td>'
 				. '<td class="text-center">' . $r['streams'] . '</td><td class="text-center">' . $r['sources'] . '</td>'
-				. '<td><small class="text-muted">' . ($r['user_id'] !== null ? 'user #' . $r['user_id'] : '–') . '</small></td>'
+				. '<td><small class="text-muted">' . ($r['user_id'] !== null ? 'user #' . $r['user_id'] : ($r['action'] === 'rank' ? 'auto-rank' : '–')) . '</small></td>'
 				. '<td>' . ($r['undone_at'] !== null ? '<small class="text-muted">undone ' . $h(date('Y-m-d H:i', $r['undone_at'])) . '</small>'
 					: '<button type="button" class="btn btn-sm btn-outline-secondary sa-undo" data-batch="' . $h($r['batch']) . '">Undo</button>') . '</td></tr>';
 		}

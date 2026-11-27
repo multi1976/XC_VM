@@ -7,3 +7,4 @@ DROP TABLE IF EXISTS `source_health_probe_streams`;
 DROP TABLE IF EXISTS `source_health_profiles`;
 DROP TABLE IF EXISTS `source_health_rank_decisions`;
 DROP TABLE IF EXISTS `source_health_rank_state`;
+DROP TABLE IF EXISTS `source_health_settings`;

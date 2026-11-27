@@ -6,6 +6,7 @@ use PHPUnit\Framework\TestCase;
 use XcVm\Infrastructure\Database\DatabaseFactory;
 use XcVm\Module\SourceHealth\AutoProbe;
 use XcVm\Module\SourceHealth\AutoRank;
+use XcVm\Module\SourceHealth\SourceActions;
 use XcVm\Module\SourceHealth\SourceAuditPage;
 use XcVm\Module\SourceHealth\SourceHealthRepository;
 use XcVm\Module\SourceHealth\SourceHealthTab;
@@ -90,6 +91,10 @@ final class AutoRankTest extends TestCase {
 		// it would have replaced was off by Source Audit already: no worse, both bad.
 		$this->assertSame('both_failed', AutoRank::verdict($o(0, 0, 0), $n(0, 0, 0, 0, 12), true));
 		$this->assertTrue(AutoRank::oldWasOff('the next in line, #2, is dead by Source Audit'));
+		// Milan Channel: the first never got on air (34 failed starts), the proposed one ran 13 min and passed 8 of 10 probes.
+		$this->assertSame('partly', AutoRank::verdict($o(0, 34, 0), $n(0, 1, 780, 8, 10), true));
+		$this->assertSame('helped', AutoRank::verdict($o(0, 5, 0), $n(0, 0, 43, 8, 8), true));                 // ZDF Info
+		$this->assertSame('partly', AutoRank::verdict($o(0, 24, 0), $n(3, 0, 540, 10, 12), true));            // CNN: 3 drops in 9 min, still the better one
 		$this->assertFalse(AutoRank::oldWasOff('ranks 36 against 10 for the first'));
 
 		// A dead next in line gives way only to a source that has proven itself.
@@ -121,9 +126,9 @@ final class AutoRankTest extends TestCase {
 				$rDb->query("INSERT INTO `source_health_probes` (`stream_id`, `source_hash`, `checked_at`, `kind`, `ok`) VALUES (1, ?, ?, 'probe', 1)", md5(self::B), $rNow - $i * 3600);
 			}
 
-			$this->assertSame(['evaluated' => 1, 'recorded' => 0, 'outcomes' => 0], AutoRank::run($rNow));   // the single-source stream is not evaluated
-			$this->assertSame(['evaluated' => 0, 'recorded' => 0, 'outcomes' => 0], AutoRank::run($rNow + 60));   // not its turn yet
-			$this->assertSame(['evaluated' => 1, 'recorded' => 1, 'outcomes' => 0], AutoRank::run($rNow + AutoRank::EVAL_EVERY_SEC));
+			$this->assertSame(['evaluated' => 1, 'recorded' => 0, 'applied' => 0, 'outcomes' => 0], AutoRank::run($rNow));   // the single-source stream is not evaluated
+			$this->assertSame(['evaluated' => 0, 'recorded' => 0, 'applied' => 0, 'outcomes' => 0], AutoRank::run($rNow + 60));   // not its turn yet
+			$this->assertSame(['evaluated' => 1, 'recorded' => 1, 'applied' => 0, 'outcomes' => 0], AutoRank::run($rNow + AutoRank::EVAL_EVERY_SEC));
 			$this->assertSame(json_encode([self::A, self::B]), $rDb->fetchValue('SELECT `stream_source` FROM `streams` WHERE `id` = 1'));   // shadow: untouched
 
 			$rPage = SourceAuditPage::render(['view' => 'rank'], $rNow + AutoRank::EVAL_EVERY_SEC);
@@ -146,6 +151,55 @@ final class AutoRankTest extends TestCase {
 			$rDb->query('DELETE FROM `streams` WHERE `id` = 1');
 			AutoRank::run($rLater + 60);
 			$this->assertSame(0, (int) $rDb->fetchValue('SELECT COUNT(*) FROM `source_health_rank_state` WHERE `stream_id` = 1'));
+		} finally {
+			DatabaseFactory::reset();
+		}
+	}
+
+	public function testSafeChangesAreAppliedOnlyWhenSwitchedOnAndUndone(): void {
+		$rDb = new TestDb();
+		foreach (['streams', 'streams_servers', 'streams_logs', 'streams_errors', 'settings'] as $rTable) {
+			$rDb->exec(InstallSchema::table($rTable));
+		}
+		foreach (array_filter(array_map('trim', explode(';', (string) file_get_contents(glob(dirname(__DIR__, 2) . '/src/Modules/source-health_*')[0] . '/database.sql')))) as $rStatement) {
+			$rDb->exec($rStatement);
+		}
+		DatabaseFactory::set($rDb);
+		try {
+			$rNow = time();
+			$rC = 'http://c.example/live/u/p/3.ts';
+			$rDb->query("INSERT INTO `streams` (`id`, `type`, `stream_display_name`, `stream_source`) VALUES (1, 1, 'Milan Channel', ?), (2, 1, 'Two Working', ?)",
+				json_encode([self::A, self::B]), json_encode([$rC, 'http://d.example/live/u/p/4.ts']));
+			SourceHealthRepository::saveAudit(md5(self::A), 'a.example', ['status' => 'dead', 'kind' => null, 'reason' => 'http 404', 'fails' => 3, 'first_fail' => $rNow - 86400, 'last_ok' => 0], null, $rNow - 60);
+			for ($i = 1; $i <= 4; $i++) {
+				$rDb->query("INSERT INTO `source_health_probes` (`stream_id`, `source_hash`, `checked_at`, `kind`, `ok`) VALUES (1, ?, ?, 'probe', 1)", md5(self::B), $rNow - $i * 3600);
+			}
+			$this->assertFalse(AutoRank::applying());                                                          // off until the operator turns it on
+			AutoRank::setApplying(true);
+			$this->assertTrue(AutoRank::applying());
+			AutoRank::run($rNow);
+			$r = AutoRank::run($rNow + AutoRank::EVAL_EVERY_SEC);
+			$this->assertSame(1, $r['applied']);
+			$this->assertSame(json_encode([self::B, self::A]), $rDb->fetchValue('SELECT `stream_source` FROM `streams` WHERE `id` = 1'));
+			$this->assertSame(json_encode([$rC, 'http://d.example/live/u/p/4.ts']), $rDb->fetchValue('SELECT `stream_source` FROM `streams` WHERE `id` = 2'));
+			$rBatch = (string) $rDb->fetchValue('SELECT `applied_batch` FROM `source_health_rank_decisions` WHERE `stream_id` = 1');
+			$this->assertMatchesRegularExpression('/^[0-9a-f]{16}$/', $rBatch);
+			$this->assertSame(2, (int) $rDb->fetchValue("SELECT COUNT(*) FROM `source_health_actions` WHERE `batch` = ? AND `action` = 'rank'", $rBatch));
+
+			$rPage = SourceAuditPage::render(['view' => 'rank'], $rNow + AutoRank::EVAL_EVERY_SEC);
+			$this->assertStringContainsString('id="sa-autorank-apply" checked', $rPage);
+			$this->assertStringContainsString('>applied</a>', $rPage);
+			$this->assertStringContainsString('safe changes on', $rPage);
+			$this->assertStringContainsString('reordered by auto-rank', SourceAuditPage::render(['view' => 'changes'], $rNow + AutoRank::EVAL_EVERY_SEC));
+
+			// Undo puts the order back, and the same proposal is not applied again.
+			SourceActions::undo($rBatch, $rNow + AutoRank::EVAL_EVERY_SEC + 10);
+			$this->assertSame(json_encode([self::A, self::B]), $rDb->fetchValue('SELECT `stream_source` FROM `streams` WHERE `id` = 1'));
+			$this->assertSame(0, AutoRank::run($rNow + 2 * AutoRank::EVAL_EVERY_SEC)['applied']);
+
+			// Switched off: records only.
+			AutoRank::setApplying(false);
+			$this->assertStringContainsString('Off: shadow mode', SourceAuditPage::render(['view' => 'rank'], $rNow + 2 * AutoRank::EVAL_EVERY_SEC));
 		} finally {
 			DatabaseFactory::reset();
 		}

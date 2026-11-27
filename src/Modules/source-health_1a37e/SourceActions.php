@@ -35,6 +35,37 @@ final class SourceActions {
 	public const ACTIONS = ['delete', 'move_end'];
 
 	/**
+	 * Auto-rank applying one of its changes: the stream's sources in a new
+	 * order. Each source that changed place is logged with its old place, so
+	 * undo puts the order back. Never by a user; logged as action 'rank'.
+	 *
+	 * @param list<string> $rBefore the sources as evaluated
+	 * @param list<string> $rAfter  the same sources, in the new order
+	 * @return string|null the batch, or null when the stream changed meanwhile
+	 */
+	public static function rank(int $rStreamID, array $rBefore, array $rAfter, int $rNow): ?string {
+		$rBefore = array_values($rBefore);
+		$rAfter = array_values($rAfter);
+		$rSorted = static function (array $a): array {
+			sort($a);
+			return $a;
+		};
+		if ($rBefore === $rAfter || $rSorted($rBefore) !== $rSorted($rAfter) || !self::write($rStreamID, $rBefore, $rAfter)) {
+			return null;
+		}
+		$rBatch = bin2hex(random_bytes(8));
+		foreach ($rBefore as $i => $rSource) {
+			if (($rAfter[$i] ?? null) !== $rSource) {
+				self::db()->query(
+					'INSERT INTO `source_health_actions` (`batch`, `created_at`, `user_id`, `stream_id`, `action`, `source`, `position`) VALUES (?, ?, NULL, ?, ?, ?, ?)',
+					$rBatch, $rNow, $rStreamID, 'rank', $rSource, $i
+				);
+			}
+		}
+		return $rBatch;
+	}
+
+	/**
 	 * What an action would do to each stream, and what it refuses.
 	 *
 	 * @param list<array{id:int, name:string, sources:list<string>}> $rStreams the streams concerned, as stored now
@@ -264,7 +295,9 @@ final class SourceActions {
 					}
 					continue;
 				}
-				if ($rRow['action'] === 'move_end' && $rAt !== false) {
+				// A moved source goes back to its place; for an auto-rank order, taken
+				// in the order of the old places, every source ends where it was.
+				if (in_array($rRow['action'], ['move_end', 'rank'], true) && $rAt !== false) {
 					array_splice($rAfter, (int) $rAt, 1);
 				} elseif ($rRow['action'] === 'delete' && $rAt !== false) {
 					continue; // already back

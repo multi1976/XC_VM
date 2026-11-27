@@ -139,6 +139,18 @@ class SourceHealthController extends BaseAjaxController {
 		$this->ok($rResult);
 	}
 
+	/** `api?action=source_audit_autorank` — let auto-rank apply its safe changes, or stop it. */
+	public function autorank(): never {
+		$this->requireXhr();
+		$this->gateAny([['adv', 'edit_stream']]);
+		$rOn = (string) RequestManager::get('apply', '');
+		if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !in_array($rOn, ['0', '1'], true)) {
+			$this->fail();
+		}
+		AutoRank::setApplying($rOn === '1');
+		$this->ok(['apply' => AutoRank::applying()]);
+	}
+
 	/** `api?action=source_audit_undo` — put a batch of changes back. */
 	public function undo(): never {
 		$this->requireXhr();

@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS `source_health_rank_decisions` (
   `new_value` float NOT NULL DEFAULT 0,
   `reason` varchar(255) NOT NULL DEFAULT '',
   `on_air` tinyint(1) NOT NULL DEFAULT 0,
+  `applied_batch` char(16) DEFAULT NULL,
   `outcome_at` int(11) DEFAULT NULL,
   `old_incidents` int(11) DEFAULT NULL,
   `old_uptime` int(11) DEFAULT NULL,
@@ -149,4 +150,11 @@ CREATE TABLE IF NOT EXISTS `source_health_rank_decisions` (
   KEY `stream_id` (`stream_id`),
   KEY `decided_at` (`decided_at`),
   KEY `outcome_at` (`outcome_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Module switches: auto-rank applying its safe changes (off by default).
+CREATE TABLE IF NOT EXISTS `source_health_settings` (
+  `name` varchar(64) NOT NULL,
+  `value` varchar(255) NOT NULL DEFAULT '',
+  PRIMARY KEY (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
