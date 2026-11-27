@@ -1,0 +1,140 @@
+<?php
+
+use PHPUnit\Framework\TestCase;
+use XcVm\Core\Module\SourceDriverRegistry;
+use XcVm\Domain\Stream\StreamProcess;
+use XcVm\Module\Golive\GoliveDriver;
+
+/**
+ * The golive module's source driver: discovery from its real module.json,
+ * the URL mapping, the argv core accepts (core's own driverArgv checks), the
+ * private fetch-option file and the reachability check against a real HTTP
+ * server.
+ */
+final class GoliveDriverTest extends TestCase {
+	private const MODULE = 'golive_09902';
+	private static ?string $root = null;
+	private $server = null;
+
+	public static function setUpBeforeClass(): void {
+		// run alone, nothing else has defined the install paths yet
+		foreach (['STREAMS_PATH' => '/xcvm-golive-streams/', 'TMP_PATH' => '/xcvm-golive-tmp/'] as $rConst => $rDir) {
+			if (!defined($rConst)) {
+				define($rConst, sys_get_temp_dir() . $rDir);
+			}
+		}
+		@mkdir(STREAMS_PATH, 0777, true);
+		// a modules root holding only the real golive module
+		self::$root = sys_get_temp_dir() . '/golive-mods-' . bin2hex(random_bytes(4));
+		mkdir(self::$root);
+		symlink(dirname(__DIR__, 2) . '/src/Modules/' . self::MODULE, self::$root . '/' . self::MODULE);
+	}
+
+	public static function tearDownAfterClass(): void {
+		SourceDriverRegistry::reset();
+		exec('rm -rf ' . escapeshellarg((string) self::$root));
+	}
+
+	protected function tearDown(): void {
+		if (is_resource($this->server)) {
+			proc_terminate($this->server);
+			proc_close($this->server);
+		}
+	}
+
+	public function testDiscoveredFromItsManifest(): void {
+		SourceDriverRegistry::discover(self::$root);
+		$this->assertInstanceOf(GoliveDriver::class, SourceDriverRegistry::for('golive://prov.example/live/u/p/1.ts'));
+		$this->assertInstanceOf(GoliveDriver::class, SourceDriverRegistry::for('GOLIVES://prov.example/1.ts'));
+		$this->assertNull(SourceDriverRegistry::for('http://prov.example/1.ts'), 'plain http stays on ffmpeg');
+		$this->assertContains('xcvm-golive', SourceDriverRegistry::binaries());
+	}
+
+	public function testUpstreamMapping(): void {
+		$this->assertSame('http://prov.example:8080/live/u/p/1.ts?x=1', GoliveDriver::upstream('golive://prov.example:8080/live/u/p/1.ts?x=1'));
+		$this->assertSame('https://cdn.example/a.ts', GoliveDriver::upstream('golives://cdn.example/a.ts'));
+		$this->assertNull(GoliveDriver::upstream('http://prov.example/1.ts'));
+		$this->assertNull(GoliveDriver::upstream('golive:///nohost'));
+		$this->assertNull(GoliveDriver::upstream("golive://prov.example/a b.ts"));
+	}
+
+	public function testArgvPassesCoreChecksAndKeepsFetchOptionsOutOfIt(): void {
+		$ctx = $this->ctx(77, ['user_agent' => 'Secret-UA', 'headers' => "X-Token: s3cr3t\r\n", 'proxy' => 'http://10.0.0.1:3128']);
+		$m = new ReflectionMethod(StreamProcess::class, 'driverArgv');
+		$argv = $m->invoke(null, new GoliveDriver(), $ctx);
+
+		$this->assertSame(GoliveDriver::binaryPath(), $argv[0]);
+		$this->assertContains('http://prov.example/live/u/p/77.ts', $argv);
+		$this->assertContains($ctx['hls']['dir'] . '77_.m3u8', $argv);
+		$this->assertNotContains('--ingest', $argv, 'no ingest without fanout');
+		$this->assertStringNotContainsString('s3cr3t', implode(' ', $argv));
+		$this->assertStringNotContainsString('Secret-UA', implode(' ', $argv));
+
+		$cfg = GoliveDriver::configPath(77);
+		$this->assertSame('0600', substr(sprintf('%o', fileperms($cfg)), -4));
+		$this->assertSame(['user_agent' => 'Secret-UA', 'headers' => "X-Token: s3cr3t\r\n", 'proxy' => 'http://10.0.0.1:3128'], json_decode(file_get_contents($cfg), true)['fetch']);
+
+		$ctx['ingest'] = '/tmp/ingest.sock';
+		$argv = $m->invoke(null, new GoliveDriver(), $ctx);
+		$this->assertSame('/tmp/ingest.sock', $argv[array_search('--ingest', $argv, true) + 1]);
+	}
+
+	public function testEngineBinaryIsShippedAndRuns(): void {
+		$this->assertTrue(is_executable(GoliveDriver::binaryPath()), 'bin/xcvm-golive must be committed executable');
+		exec(escapeshellarg(GoliveDriver::binaryPath()) . ' --version', $out, $rc);
+		$this->assertSame(0, $rc);
+		$this->assertMatchesRegularExpression('/^\d+\.\d+\.\d+$/', $out[0] ?? '');
+	}
+
+	public function testAvailableReadsTheFirstPacketsOnly(): void {
+		$port = $this->startServer();
+		$d = new GoliveDriver();
+		$this->assertTrue($d->available(1, "golive://127.0.0.1:$port/live.ts"));
+		$this->assertFalse($d->available(1, "golive://127.0.0.1:$port/notts"), '200 but not MPEG-TS');
+		$this->assertFalse($d->available(1, "golive://127.0.0.1:$port/forbidden"), 'HTTP 403');
+		$this->assertFalse($d->available(1, 'golive://127.0.0.1:1/live.ts'), 'nothing listening');
+	}
+
+	public function testAvailableSendsTheLastFetchOptions(): void {
+		$port = $this->startServer();
+		(new GoliveDriver())->buildArgv($this->ctx(55, ['user_agent' => 'Needed-UA']));
+		$this->assertTrue((new GoliveDriver())->available(55, "golive://127.0.0.1:$port/ua-only.ts"));
+		@unlink(GoliveDriver::configPath(55));
+		$this->assertFalse((new GoliveDriver())->available(55, "golive://127.0.0.1:$port/ua-only.ts"));
+	}
+
+	private function ctx(int $id, array $fetch = []): array {
+		return [
+			'stream_id' => $id, 'url' => "golive://prov.example/live/u/p/$id.ts", 'label' => '0', 'fetch' => $fetch,
+			'hls' => ['dir' => STREAMS_PATH, 'playlist' => $id . '_.m3u8', 'segment_pattern' => $id . '_%d.ts', 'seg_time' => 10, 'list_size' => 6, 'delete_threshold' => 4],
+			'ingest' => null, 'progress_path' => STREAMS_PATH . $id . '_.progress', 'errors_path' => STREAMS_PATH . $id . '.errors', 'supervised' => false,
+		];
+	}
+
+	/** A PHP built-in server: an endless-looking TS, a non-TS 200, a 403 and a UA-gated TS. */
+	private function startServer(): int {
+		$dir = sys_get_temp_dir() . '/golive-srv-' . bin2hex(random_bytes(4));
+		mkdir($dir);
+		file_put_contents($dir . '/router.php', <<<'PHP'
+<?php
+$p = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$pkt = "\x47\x00\x00\x10" . str_repeat("\xff", 184);
+if ($p === '/live.ts' || ($p === '/ua-only.ts' && ($_SERVER['HTTP_USER_AGENT'] ?? '') === 'Needed-UA')) {
+	header('Content-Type: video/mp2t');
+	echo str_repeat($pkt, 400);
+} elseif ($p === '/notts') {
+	echo str_repeat('<html>', 500);
+} else {
+	http_response_code(403);
+}
+PHP);
+		$sock = stream_socket_server('tcp://127.0.0.1:0');
+		$port = (int) substr(strrchr(stream_socket_get_name($sock, false), ':'), 1);
+		fclose($sock);
+		$this->server = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", $dir . '/router.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+		for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) {
+			usleep(100000);
+		}
+		return $port;
+	}
+}
