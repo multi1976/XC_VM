@@ -4,22 +4,26 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
 
 // progress appends ffmpeg-style blocks (no fps: nothing is decoded).
 type progress struct {
-	path  string
-	total int64
-	win   int64
-	last  time.Time
-	n     int
+	path      string
+	total     int64
+	win       int64
+	last      time.Time
+	n         int
+	lastFrame int64
+	lastMedia int64
 }
 
 func newProgress(path string) *progress { return &progress{path: path, last: time.Now()} }
 
-func (p *progress) add(bytes int, outDur float64) {
+// add counts one packet; frames and mediaUs are the segmenter's running totals.
+func (p *progress) add(bytes int, frames, mediaUs int64) {
 	p.total += int64(bytes)
 	p.win += int64(bytes)
 	p.n++
@@ -30,9 +34,17 @@ func (p *progress) add(bytes int, outDur float64) {
 	if el < 2*time.Second {
 		return
 	}
-	kbps := float64(p.win) * 8 / 1000 / el.Seconds()
-	block := fmt.Sprintf("bitrate=%.1fkbits/s\ntotal_size=%d\nout_time_us=%d\nspeed=1x\nprogress=continue\n",
-		kbps, p.total, int64(outDur*1e6))
+	sec := el.Seconds()
+	kbps := float64(p.win) * 8 / 1000 / sec
+	var b strings.Builder
+	// fps only when frames were counted (video): a missing fps makes core's FPS watchdog skip the stream
+	if df := frames - p.lastFrame; df > 0 {
+		fmt.Fprintf(&b, "fps=%.2f\n", float64(df)/sec)
+	}
+	fmt.Fprintf(&b, "bitrate=%.1fkbits/s\ntotal_size=%d\nout_time_us=%d\nspeed=%.3gx\nprogress=continue\n",
+		kbps, p.total, mediaUs, float64(mediaUs-p.lastMedia)/1e6/sec)
+	block := b.String()
+	p.lastFrame, p.lastMedia = frames, mediaUs
 	// O_APPEND: core truncates the file between reads
 	if f, err := os.OpenFile(p.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0644); err == nil {
 		_, _ = f.WriteString(block)

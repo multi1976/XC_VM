@@ -64,7 +64,8 @@ final class GoliveDriverTest extends TestCase {
 		$argv = $m->invoke(null, new GoliveDriver(), $ctx);
 
 		$this->assertSame(GoliveDriver::binaryPath(), $argv[0]);
-		$this->assertContains('http://prov.example/live/u/p/77.ts', $argv);
+		$this->assertStringNotContainsString('prov.example', implode(' ', $argv), 'the source URL (provider account) stays out of argv');
+		$this->assertSame('2', $argv[array_search('--hls-init-time', $argv, true) + 1], 'fast first segments, as core gives ffmpeg');
 		$this->assertContains($ctx['hls']['dir'] . '77_.m3u8', $argv);
 		$this->assertNotContains('--ingest', $argv, 'no ingest without fanout');
 		$this->assertStringNotContainsString('s3cr3t', implode(' ', $argv));
@@ -72,7 +73,9 @@ final class GoliveDriverTest extends TestCase {
 
 		$cfg = GoliveDriver::configPath(77);
 		$this->assertSame('0600', substr(sprintf('%o', fileperms($cfg)), -4));
-		$this->assertSame(['user_agent' => 'Secret-UA', 'headers' => "X-Token: s3cr3t\r\n", 'proxy' => 'http://10.0.0.1:3128'], json_decode(file_get_contents($cfg), true)['fetch']);
+		$rCfg = json_decode(file_get_contents($cfg), true);
+		$this->assertSame('http://prov.example/live/u/p/77.ts', $rCfg['source']);
+		$this->assertSame(['user_agent' => 'Secret-UA', 'headers' => "X-Token: s3cr3t\r\n", 'proxy' => 'http://10.0.0.1:3128'], $rCfg['fetch']);
 
 		$ctx['ingest'] = '/tmp/ingest.sock';
 		$argv = $m->invoke(null, new GoliveDriver(), $ctx);

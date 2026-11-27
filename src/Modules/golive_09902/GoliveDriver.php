@@ -37,11 +37,13 @@ final class GoliveDriver implements SourceDriverInterface {
 		$rHls = $ctx['hls'];
 		$argv = [
 			self::binaryPath(),
-			'--source', $rUpstream,
-			'--config', self::writeConfig((int) $ctx['stream_id'], (array) ($ctx['fetch'] ?? [])),
+			// the source URL goes to the 0600 config with the fetch options: provider
+			// URLs carry the account in their path, and argv is visible to `ps`
+			'--config', self::writeConfig((int) $ctx['stream_id'], $rUpstream, (array) ($ctx['fetch'] ?? [])),
 			'--playlist', $rHls['dir'] . $rHls['playlist'],
 			'--segment', $rHls['dir'] . $rHls['segment_pattern'],
 			'--hls-time', (string) $rHls['seg_time'],
+			'--hls-init-time', (string) min(2, (int) $rHls['seg_time']), // core's ffmpeg fast start
 			'--hls-list-size', (string) $rHls['list_size'],
 			'--hls-delete-threshold', (string) $rHls['delete_threshold'],
 			'--progress', (string) $ctx['progress_path'],
@@ -103,7 +105,7 @@ final class GoliveDriver implements SourceDriverInterface {
 		}
 	}
 
-	private static function writeConfig(int $streamId, array $fetch): string {
+	private static function writeConfig(int $streamId, string $source, array $fetch): string {
 		$rDir = dirname(self::configPath($streamId));
 		if (!is_dir($rDir) && !@mkdir($rDir, 0700, true) && !is_dir($rDir)) {
 			throw new \RuntimeException('cannot create ' . $rDir);
@@ -111,7 +113,7 @@ final class GoliveDriver implements SourceDriverInterface {
 		$rFetch = array_intersect_key($fetch, array_flip(['user_agent', 'proxy', 'cookie', 'headers']));
 		$rPath = self::configPath($streamId);
 		$rTmp = $rPath . '.' . getmypid() . '.tmp';
-		if (file_put_contents($rTmp, json_encode(['fetch' => (object) $rFetch], JSON_UNESCAPED_SLASHES)) === false) {
+		if (file_put_contents($rTmp, json_encode(['source' => $source, 'fetch' => (object) $rFetch], JSON_UNESCAPED_SLASHES)) === false) {
 			throw new \RuntimeException('cannot write ' . $rPath);
 		}
 		@chmod($rTmp, 0600);

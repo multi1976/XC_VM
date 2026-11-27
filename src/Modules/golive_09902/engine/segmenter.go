@@ -8,9 +8,14 @@ import (
 type segmenter struct {
 	ts      tsState
 	segTime float64
-	out     func(data []byte, dur float64) error
-	now     func() time.Time
-	logf    func(format string, a ...any)
+	// like ffmpeg's -hls_init_time: the first initCount segments are cut at the
+	// first keyframe after initTime, so an on-demand start fills the playlist fast
+	initTime  float64
+	initCount int
+	cuts      int
+	out       func(data []byte, dur float64) error
+	now       func() time.Time
+	logf      func(format string, a ...any)
 
 	buf       []byte
 	started   bool  // a segment is open (it began on a keyframe)
@@ -23,10 +28,13 @@ type segmenter struct {
 	// totals for progress
 	outDur   float64
 	outBytes int64
+	frames   int64 // clock-PID frames seen (video frames, or audio frames when audio-only)
+	mediaUs  int64 // media time advanced, from PTS steps
+	maxPTS   int64
 }
 
 func newSegmenter(segTime float64, out func([]byte, float64) error) *segmenter {
-	return &segmenter{segTime: segTime, out: out, now: time.Now, logf: func(string, ...any) {}, startPTS: -1, lastPTS: -1}
+	return &segmenter{segTime: segTime, out: out, now: time.Now, logf: func(string, ...any) {}, startPTS: -1, lastPTS: -1, maxPTS: -1}
 }
 
 // push takes one 188-byte packet.
@@ -71,7 +79,20 @@ func (s *segmenter) frame(pts int64, key bool) error {
 		}
 	}
 	if pts >= 0 {
+		// media time follows the highest PTS so far (B-frames arrive out of order);
+		// a jump of more than 5 s either way restarts the count without adding it
+		if s.maxPTS < 0 {
+			s.maxPTS = pts
+		} else if d := ptsDelta(s.maxPTS, pts); d > 0 && d < 90000*5 {
+			s.mediaUs += d * 100 / 9
+			s.maxPTS = pts
+		} else if d >= 90000*5 || d < -90000*5 {
+			s.maxPTS = pts
+		}
 		s.lastPTS = pts
+	}
+	if !s.audioOnly {
+		s.frames++
 	}
 	if !s.started {
 		if !key {
@@ -81,8 +102,12 @@ func (s *segmenter) frame(pts int64, key bool) error {
 		return nil
 	}
 	dur := s.duration(pts)
+	target := s.segTime
+	if s.cuts < s.initCount && s.initTime > 0 && s.initTime < target {
+		target = s.initTime
+	}
 	maxDur := s.segTime*3 + 2
-	if (key && dur >= s.segTime) || dur >= maxDur {
+	if (key && dur >= target) || dur >= maxDur {
 		if !key {
 			s.forced++
 			if s.forced == 1 || s.forced%100 == 0 {
@@ -122,5 +147,6 @@ func (s *segmenter) cut(dur float64) error {
 	data := append([]byte(nil), s.buf...)
 	s.outDur += dur
 	s.outBytes += int64(len(data))
+	s.cuts++
 	return s.out(data, dur)
 }

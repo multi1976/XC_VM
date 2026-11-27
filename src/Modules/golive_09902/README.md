@@ -19,14 +19,21 @@ Core keeps a channel on ffmpeg (and logs `source #N skipped: …`) when it uses
 transcoding, a logo, a custom ffmpeg command, a track map, RTMP output, an
 external push or a delay. The stream list shows the producer as **module**.
 
-## What the engine does (0.1.0)
+## What the engine does (0.2.0)
 
 - One HTTP(S) GET of an MPEG-TS source, with the stream's user agent, proxy,
-  cookie and headers (passed in a 0600 file under `tmp/golive/`, never in argv).
+  cookie and headers. The source URL and those options are passed in a 0600
+  file under `tmp/golive/`, never in argv (provider URLs carry the account).
 - Disk HLS as the producer contract asks: `<id>_N.ts` from 0, cut on video
   keyframes (H.264, HEVC, MPEG-2; audio-only sources cut on audio), PAT/PMT at
   the head of every segment, atomic writes, `delete_threshold` kept.
-- Progress blocks (`bitrate`, `total_size`, `out_time_us`; no `fps`).
+- Fast start like core's ffmpeg (`-hls_init_time`): the first `hls_list_size`
+  segments are cut at the first keyframe after 2 s, then segments of
+  `seg_time`. An on-demand channel's first segment is ready in about 2 s, or
+  at once when the provider sends an initial burst.
+- Progress blocks: `fps` (video frames counted, nothing decoded), `bitrate`,
+  `total_size`, `out_time_us` and the real `speed` (media time / wall time).
+- Log lines carry the date and time.
 - The fanout ingest socket when core passes one.
 - Exits (exit 1) when the source closes, answers non-200, sends HLS, or sends
   nothing for 15 s; core then restarts or fails over.

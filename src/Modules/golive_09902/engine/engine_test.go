@@ -113,7 +113,11 @@ func TestAudioOnlySourceIsSegmented(t *testing.T) {
 	ts, _ := os.ReadFile(out)
 	clock := time.Unix(0, 0)
 	c := &capture{}
-	s := newSegmenter(4, func(d []byte, dur float64) error { c.segs = append(c.segs, d); c.durs = append(c.durs, dur); return nil })
+	s := newSegmenter(4, func(d []byte, dur float64) error {
+		c.segs = append(c.segs, d)
+		c.durs = append(c.durs, dur)
+		return nil
+	})
 	s.now = func() time.Time { clock = clock.Add(time.Millisecond); return clock }
 	for i := 0; i+pktSize <= len(ts); i += pktSize {
 		_ = s.push(ts[i : i+pktSize])
@@ -231,5 +235,80 @@ func TestStallEndsTheRun(t *testing.T) {
 	err := run(srv.URL+"/x.ts", cfg, dir+"/1_.m3u8", dir+"/1_%d.ts", 4, 6, 3, "", "")
 	if err == nil || !strings.Contains(err.Error(), "no data") || time.Since(start) > 5*time.Second {
 		t.Fatalf("stall: %v after %s", err, time.Since(start))
+	}
+}
+
+func TestFirstSegmentsAreShortLikeHLSInitTime(t *testing.T) {
+	ts := sampleTS(t) // keyframes every 2 s, 20 s
+	c := &capture{}
+	s := newSegmenter(6, func(d []byte, dur float64) error {
+		c.segs = append(c.segs, d)
+		c.durs = append(c.durs, dur)
+		return nil
+	})
+	s.initTime, s.initCount = 2, 3
+	for i := 0; i+pktSize <= len(ts); i += pktSize {
+		if err := s.push(ts[i : i+pktSize]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(c.durs) < 4 {
+		t.Fatalf("got %d segments", len(c.durs))
+	}
+	for i, d := range c.durs {
+		want := 6.0
+		if i < 3 {
+			want = 2.0
+		}
+		if d < want-0.1 || d > want+0.1 {
+			t.Errorf("segment %d lasts %.2f s, want %.0f", i, d, want)
+		}
+	}
+}
+
+func TestProgressReportsFpsAndRealSpeed(t *testing.T) {
+	ts := sampleTS(t, "-bf", "2") // B-frames: PTS out of order
+	s := newSegmenter(4, func([]byte, float64) error { return nil })
+	for i := 0; i+pktSize <= len(ts); i += pktSize {
+		_ = s.push(ts[i : i+pktSize])
+	}
+	if s.frames < 495 || s.frames > 500 { // 20 s at 25 fps
+		t.Fatalf("frames = %d, want ~500", s.frames)
+	}
+	if sec := float64(s.mediaUs) / 1e6; sec < 19.7 || sec > 20.1 {
+		t.Fatalf("media time = %.2f s, want ~20 (B-frames must not inflate it)", sec)
+	}
+	dir := t.TempDir()
+	p := newProgress(filepath.Join(dir, "p"))
+	p.last = time.Now().Add(-2 * time.Second)
+	for i := 0; i < 256; i++ {
+		p.add(pktSize, 50*int64(i+1)/256, 2_000_000*int64(i+1)/256)
+	}
+	b, _ := os.ReadFile(filepath.Join(dir, "p"))
+	if !regexp.MustCompile(`(?m)^fps=2[45]\.\d+$`).Match(b) || !regexp.MustCompile(`(?m)^speed=(0\.9\d*|1(\.0\d*)?)x$`).Match(b) {
+		t.Fatalf("progress block:\n%s", b)
+	}
+}
+
+func TestSourceFromConfig(t *testing.T) {
+	ts := sampleTS(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp2t")
+		_, _ = w.Write(ts)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "c.json")
+	_ = os.WriteFile(cfg, []byte(`{"source":"`+srv.URL+`/live.ts"}`), 0600)
+	err := runInit("", cfg, dir+"/3_.m3u8", dir+"/3_%d.ts", 6, 2, 6, 3, "", "")
+	if err == nil || !strings.Contains(err.Error(), "closed the connection") {
+		t.Fatalf("want the source read from the config file, got %v", err)
+	}
+	pl, _ := os.ReadFile(dir + "/3_.m3u8")
+	if !bytes.Contains(pl, []byte("#EXTINF:2.000000,\n3_1.ts")) {
+		t.Fatalf("first segment should be 2 s:\n%s", pl)
+	}
+	if err := runInit("", "", dir+"/3_.m3u8", dir+"/3_%d.ts", 6, 2, 6, 3, "", ""); err == nil || !strings.Contains(err.Error(), "no source") {
+		t.Fatalf("missing source: %v", err)
 	}
 }

@@ -23,7 +23,7 @@ import (
 	"time"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -33,12 +33,13 @@ type fetchOpts struct {
 }
 
 type config struct {
+	Source      string    `json:"source"` // kept out of argv: provider URLs carry credentials
 	Fetch       fetchOpts `json:"fetch"`
 	ReadTimeout int       `json:"read_timeout"` // seconds without a byte before giving up
 }
 
 func logf(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, "[golive] "+format+"\n", a...)
+	fmt.Fprintf(os.Stderr, time.Now().Format("2006/01/02 15:04:05")+" [golive] "+format+"\n", a...)
 }
 
 func main() {
@@ -48,6 +49,7 @@ func main() {
 		playlist = flag.String("playlist", "", "playlist path: <dir>/<id>_.m3u8")
 		segment  = flag.String("segment", "", "segment path pattern: <dir>/<id>_%d.ts")
 		hlsTime  = flag.Int("hls-time", 10, "target segment duration, seconds")
+		initTime = flag.Int("hls-init-time", -1, "duration of the first hls-list-size segments (default: min(2, hls-time))")
 		listSize = flag.Int("hls-list-size", 6, "segments listed in the playlist")
 		keep     = flag.Int("hls-delete-threshold", 3, "extra segments kept on disk")
 		progress = flag.String("progress", "", "progress file (appended)")
@@ -59,15 +61,23 @@ func main() {
 		fmt.Println(version)
 		return
 	}
-	if err := run(*source, *cfgPath, *playlist, *segment, *hlsTime, *listSize, *keep, *progress, *ingest); err != nil {
+	if *initTime < 0 {
+		*initTime = min(2, *hlsTime)
+	}
+	if err := runInit(*source, *cfgPath, *playlist, *segment, *hlsTime, *initTime, *listSize, *keep, *progress, *ingest); err != nil {
 		logf("%v", err)
 		os.Exit(1)
 	}
 }
 
+// run is runInit with no fast first segments (kept for the tests).
 func run(source, cfgPath, playlist, segment string, hlsTime, listSize, keep int, progressPath, ingestPath string) error {
-	if source == "" || playlist == "" || segment == "" {
-		return errors.New("--source, --playlist and --segment are required")
+	return runInit(source, cfgPath, playlist, segment, hlsTime, 0, listSize, keep, progressPath, ingestPath)
+}
+
+func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listSize, keep int, progressPath, ingestPath string) error {
+	if playlist == "" || segment == "" {
+		return errors.New("--playlist and --segment are required")
 	}
 	if strings.Count(segment, "%d") != 1 {
 		return errors.New("--segment must contain one %d")
@@ -84,6 +94,12 @@ func run(source, cfgPath, playlist, segment string, hlsTime, listSize, keep int,
 		if cfg.ReadTimeout <= 0 {
 			cfg.ReadTimeout = 15
 		}
+	}
+	if source == "" {
+		source = cfg.Source
+	}
+	if source == "" {
+		return errors.New("no source: give --source or \"source\" in --config")
 	}
 	dir, plName := splitPath(playlist)
 	segDir, segPattern := splitPath(segment)
@@ -105,6 +121,8 @@ func run(source, cfgPath, playlist, segment string, hlsTime, listSize, keep int,
 		return nil
 	})
 	seg.logf = logf
+	seg.initTime = float64(initTime)
+	seg.initCount = max(1, listSize)
 
 	client, err := httpClient(cfg.Fetch)
 	if err != nil {
@@ -128,7 +146,7 @@ func run(source, cfgPath, playlist, segment string, hlsTime, listSize, keep int,
 	if ct := resp.Header.Get("Content-Type"); strings.Contains(ct, "mpegurl") {
 		return fmt.Errorf("source is an HLS playlist (%s): this version reads MPEG-TS only", ct)
 	}
-	logf("v%s connected (%s), segments of %d s", version, resp.Header.Get("Content-Type"), hlsTime)
+	logf("v%s connected (%s), segments of %d s, the first %d of %d s", version, resp.Header.Get("Content-Type"), hlsTime, seg.initCount, initTime)
 
 	// read watchdog: no byte for read_timeout seconds ends the run
 	stall := time.Duration(cfg.ReadTimeout) * time.Second
@@ -161,7 +179,7 @@ func run(source, cfgPath, playlist, segment string, hlsTime, listSize, keep int,
 		if err := seg.push(pkt); err != nil {
 			return err
 		}
-		prog.add(pktSize, seg.outDur)
+		prog.add(pktSize, seg.frames, seg.mediaUs)
 	}
 }
 
