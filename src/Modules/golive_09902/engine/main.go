@@ -4,12 +4,12 @@
 //
 // Producer contract: docs/en/development/source-drivers.md. Any exit means the
 // producer ended (core restarts it or fails over); exit codes 3 and 4 are
-// reserved by core and never used here.
+// reserved by core and never used here. A source lost after data has flowed is
+// reconnected for reconnect_sec (40 s) first, inside core's 60 s stall budget.
 package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,11 +19,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -33,9 +35,10 @@ type fetchOpts struct {
 }
 
 type config struct {
-	Source      string    `json:"source"` // kept out of argv: provider URLs carry credentials
-	Fetch       fetchOpts `json:"fetch"`
-	ReadTimeout int       `json:"read_timeout"` // seconds without a byte before giving up
+	Source       string    `json:"source"` // kept out of argv: provider URLs carry credentials
+	Fetch        fetchOpts `json:"fetch"`
+	ReadTimeout  int       `json:"read_timeout"`  // seconds without a byte before the connection counts as lost
+	ReconnectSec int       `json:"reconnect_sec"` // how long a lost source is retried; 0 = exit at once
 }
 
 func logf(format string, a ...any) {
@@ -82,7 +85,7 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 	if strings.Count(segment, "%d") != 1 {
 		return errors.New("--segment must contain one %d")
 	}
-	cfg := config{ReadTimeout: 15}
+	cfg := config{ReadTimeout: 15, ReconnectSec: 40}
 	if cfgPath != "" {
 		raw, err := os.ReadFile(cfgPath)
 		if err != nil {
@@ -114,8 +117,8 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 		defer ing.close()
 	}
 	prog := newProgress(progressPath)
-	seg := newSegmenter(float64(max(1, hlsTime)), func(data []byte, dur float64) error {
-		if err := w.write(data, dur); err != nil {
+	seg := newSegmenter(float64(max(1, hlsTime)), func(data []byte, dur float64, disc bool) error {
+		if err := w.write(data, dur, disc); err != nil {
 			return fmt.Errorf("write HLS: %w", err)
 		}
 		return nil
@@ -128,46 +131,154 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	window := time.Duration(cfg.ReconnectSec) * time.Second
+	stall := time.Duration(cfg.ReadTimeout) * time.Second
+
+	// The first connection fails fast, so core can fail over to the next source.
+	// Once data has flowed, a drop is retried here like ffmpeg's -reconnect: the
+	// numbering goes on and the playlist marks a discontinuity, so clients stay.
+	body, ctype, err := connect(client, source, cfg.Fetch, stall)
 	if err != nil {
-		return fmt.Errorf("source URL: %w", err)
+		return err
 	}
-	applyHeaders(req, cfg.Fetch)
+	logf("v%s connected (%s), segments of %d s, the first %d of %d s", version, ctype, hlsTime, seg.initCount, initTime)
+	for {
+		lastData, err := session(body, stall, seg, prog, ing)
+		if !isRetryable(err) || window <= 0 {
+			return err
+		}
+		logf("source lost: %v; reconnecting for up to %s", err, window)
+		seg.discontinuity()
+		deadline := lastData.Add(window)
+		backoff := 500 * time.Millisecond
+		attempts := 0
+		for {
+			if time.Now().Add(backoff).After(deadline) {
+				return fmt.Errorf("source gone for %s (%d reconnect attempts): %w", window, attempts, err)
+			}
+			time.Sleep(backoff)
+			attempts++
+			if body, _, err = connect(client, source, cfg.Fetch, stall); err == nil {
+				logf("reconnected after %.1f s (attempt %d)", time.Since(lastData).Seconds(), attempts)
+				break
+			}
+			if attempts == 1 {
+				logf("reconnect failed: %v; retrying", err)
+			}
+			backoff = min(backoff*2, 2*time.Second) // back within ~2 s of the provider, gently
+		}
+	}
+}
+
+// retryable marks source-side failures a reconnect may cure.
+type retryable struct{ error }
+
+func (e retryable) Unwrap() error { return e.error }
+
+func isRetryable(err error) bool {
+	var r retryable
+	return errors.As(err, &r)
+}
+
+// connect opens the source and accepts it only once its first bytes are
+// MPEG-TS: providers answer some refusals (connection limit, expired line)
+// with HTTP 200 and an HTML page. An HLS answer is fatal, the rest retryable.
+func connect(client *http.Client, source string, f fetchOpts, wait time.Duration) (io.ReadCloser, string, error) {
+	req, err := http.NewRequest(http.MethodGet, source, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("source URL: %w", err)
+	}
+	applyHeaders(req, f)
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("source: %s", redactErr(err))
+		return nil, "", retryable{fmt.Errorf("source: %s", redactErr(err))}
 	}
-	defer resp.Body.Close()
+	ct := resp.Header.Get("Content-Type")
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("source answered HTTP %d", resp.StatusCode)
+		resp.Body.Close()
+		return nil, "", retryable{fmt.Errorf("source answered HTTP %d", resp.StatusCode)}
 	}
-	if ct := resp.Header.Get("Content-Type"); strings.Contains(ct, "mpegurl") {
-		return fmt.Errorf("source is an HLS playlist (%s): this version reads MPEG-TS only", ct)
+	if strings.Contains(ct, "mpegurl") {
+		resp.Body.Close()
+		return nil, "", fmt.Errorf("source is an HLS playlist (%s): this version reads MPEG-TS only", ct)
 	}
-	logf("v%s connected (%s), segments of %d s, the first %d of %d s", version, resp.Header.Get("Content-Type"), hlsTime, seg.initCount, initTime)
+	br := bufio.NewReaderSize(resp.Body, 256<<10)
+	timer := time.AfterFunc(wait, func() { resp.Body.Close() })
+	head, perr := br.Peek(pktSize * 3)
+	timer.Stop()
+	if !looksTS(head) {
+		resp.Body.Close()
+		if len(head) == 0 && perr != nil {
+			return nil, "", retryable{fmt.Errorf("source answered HTTP 200 (%s) but sent nothing in %s", ct, wait)}
+		}
+		return nil, "", retryable{fmt.Errorf("source answered HTTP 200 (%s) but no MPEG-TS: %q", ct, snippet(head))}
+	}
+	return readCloser{br, resp.Body}, ct, nil
+}
 
-	// read watchdog: no byte for read_timeout seconds ends the run
-	stall := time.Duration(cfg.ReadTimeout) * time.Second
-	watch := time.AfterFunc(stall, cancel)
+type readCloser struct {
+	io.Reader
+	io.Closer
+}
+
+// looksTS: three sync bytes 188 apart within the first packet.
+func looksTS(b []byte) bool {
+	for i := 0; i < pktSize && i+2*pktSize < len(b); i++ {
+		if b[i] == 0x47 && b[i+pktSize] == 0x47 && b[i+2*pktSize] == 0x47 {
+			return true
+		}
+	}
+	return false
+}
+
+// snippet is the readable start of a non-TS answer (the provider's message), tags removed.
+func snippet(b []byte) string {
+	t := regexp.MustCompile(`(?s)<[^>]*>`).ReplaceAllString(string(b), " ")
+	t = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == 0xfffd {
+			return ' '
+		}
+		return r
+	}, t)), " ")
+	if len(t) > 120 {
+		t = t[:120] + "…"
+	}
+	return t
+}
+
+// session reads one connection until it fails; it returns when data last arrived.
+func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *progress, ing *ingestWriter) (time.Time, error) {
+	defer body.Close()
+	lastData := time.Now()
+	var stalled atomic.Bool
+	// read watchdog: no byte for read_timeout seconds ends the connection
+	watch := time.AfterFunc(stall, func() { stalled.Store(true); body.Close() })
 	defer watch.Stop()
-
-	r := bufio.NewReaderSize(resp.Body, 256<<10)
+	fail := func(err error) (time.Time, error) {
+		if stalled.Load() {
+			return lastData, retryable{fmt.Errorf("no data from the source for %s", stall)}
+		}
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return lastData, retryable{errors.New("the source closed the connection")}
+		}
+		return lastData, retryable{fmt.Errorf("source read: %s", redactErr(err))}
+	}
+	r := bufio.NewReaderSize(body, 256<<10)
 	pkt := make([]byte, pktSize)
 	synced := false
 	for n := 0; ; n++ {
 		if !synced {
 			if err := resync(r); err != nil {
-				return readErr(err, ctx, stall)
+				return fail(err)
 			}
 			synced = true
 		}
 		if _, err := io.ReadFull(r, pkt); err != nil {
-			return readErr(err, ctx, stall)
+			return fail(err)
 		}
 		if n%64 == 0 {
 			watch.Reset(stall)
+			lastData = time.Now()
 		}
 		if pkt[0] != 0x47 {
 			synced = false
@@ -177,20 +288,10 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 			ing.write(pkt)
 		}
 		if err := seg.push(pkt); err != nil {
-			return err
+			return lastData, err // a disk write error is not the source's
 		}
 		prog.add(pktSize, seg.frames, seg.mediaUs)
 	}
-}
-
-func readErr(err error, ctx context.Context, stall time.Duration) error {
-	if ctx.Err() != nil {
-		return fmt.Errorf("no data from the source for %s", stall)
-	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return errors.New("the source closed the connection")
-	}
-	return fmt.Errorf("source read: %s", redactErr(err))
 }
 
 // resync drops bytes until three packet sync bytes line up.

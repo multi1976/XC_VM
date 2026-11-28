@@ -13,7 +13,7 @@ type segmenter struct {
 	initTime  float64
 	initCount int
 	cuts      int
-	out       func(data []byte, dur float64) error
+	out       func(data []byte, dur float64, disc bool) error
 	now       func() time.Time
 	logf      func(format string, a ...any)
 
@@ -23,7 +23,8 @@ type segmenter struct {
 	lastPTS   int64
 	startWall time.Time
 	audioOnly bool
-	forced    int // cuts made without a keyframe
+	forced    int  // cuts made without a keyframe
+	disc      bool // the next segment follows a lost source
 
 	// totals for progress
 	outDur   float64
@@ -33,7 +34,7 @@ type segmenter struct {
 	maxPTS   int64
 }
 
-func newSegmenter(segTime float64, out func([]byte, float64) error) *segmenter {
+func newSegmenter(segTime float64, out func([]byte, float64, bool) error) *segmenter {
 	return &segmenter{segTime: segTime, out: out, now: time.Now, logf: func(string, ...any) {}, startPTS: -1, lastPTS: -1, maxPTS: -1}
 }
 
@@ -148,5 +149,25 @@ func (s *segmenter) cut(dur float64) error {
 	s.outDur += dur
 	s.outBytes += int64(len(data))
 	s.cuts++
-	return s.out(data, dur)
+	disc := s.disc
+	s.disc = false
+	return s.out(data, dur, disc)
+}
+
+// discontinuity is called when the source was lost: the open segment is
+// published with what it has, the stream state is forgotten (a reconnect may
+// bring other PIDs and timestamps), and the next segment, which again starts
+// with PAT/PMT and a keyframe, is marked as a discontinuity.
+func (s *segmenter) discontinuity() {
+	if s.started && len(s.buf) > len(s.ts.pat)+len(s.ts.pmt) {
+		dur := s.duration(s.lastPTS)
+		_ = s.cut(dur) // a write error shows again on the next segment
+	} else if s.started {
+		s.cuts++ // nothing to publish
+	}
+	s.ts = tsState{}
+	s.started, s.audioOnly = false, false
+	s.startPTS, s.lastPTS, s.maxPTS = -1, -1, -1
+	s.buf = s.buf[:0]
+	s.disc = true
 }

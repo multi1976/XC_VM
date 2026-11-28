@@ -14,24 +14,27 @@ type hlsWriter struct {
 	dir, playlist, pattern string
 	listSize, keep         int
 	seq                    int64 // next segment number
+	discSeq                int64 // discontinuities that left the playlist
 	segs                   []segInfo
 }
 
 type segInfo struct {
-	n   int64
-	dur float64
+	n    int64
+	dur  float64
+	disc bool // preceded by #EXT-X-DISCONTINUITY
 }
 
 func (w *hlsWriter) name(n int64) string { return fmt.Sprintf(w.pattern, n) }
 
 // write stores one finished segment and republishes the playlist.
-func (w *hlsWriter) write(data []byte, dur float64) error {
+func (w *hlsWriter) write(data []byte, dur float64, disc bool) error {
 	n := w.seq
 	if err := atomicWrite(filepath.Join(w.dir, w.name(n)), data); err != nil {
 		return err
 	}
 	w.seq++
-	w.segs = append(w.segs, segInfo{n, dur})
+	w.segs = append(w.segs, segInfo{n, dur, disc})
+	w.trimDisc()
 	listed := w.listed()
 	if err := atomicWrite(filepath.Join(w.dir, w.playlist), []byte(w.render(listed))); err != nil {
 		return err
@@ -45,6 +48,22 @@ func (w *hlsWriter) write(data []byte, dur float64) error {
 		w.segs = append([]segInfo(nil), w.segs[drop:]...)
 	}
 	return nil
+}
+
+// trimDisc counts the discontinuities that scrolled out of the playlist, for
+// #EXT-X-DISCONTINUITY-SEQUENCE (players need it to keep timelines apart).
+func (w *hlsWriter) trimDisc() {
+	l := w.listed()
+	first := l[0].n
+	for i := range w.segs {
+		if w.segs[i].n >= first {
+			break
+		}
+		if w.segs[i].disc {
+			w.discSeq++
+			w.segs[i].disc = false // counted once
+		}
+	}
 }
 
 func (w *hlsWriter) listed() []segInfo {
@@ -63,7 +82,13 @@ func (w *hlsWriter) render(l []segInfo) string {
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n")
 	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n", int(math.Ceil(target)))
 	fmt.Fprintf(&b, "#EXT-X-MEDIA-SEQUENCE:%d\n", l[0].n)
+	if w.discSeq > 0 {
+		fmt.Fprintf(&b, "#EXT-X-DISCONTINUITY-SEQUENCE:%d\n", w.discSeq)
+	}
 	for _, s := range l {
+		if s.disc {
+			b.WriteString("#EXT-X-DISCONTINUITY\n")
+		}
 		fmt.Fprintf(&b, "#EXTINF:%.6f,\n%s\n", s.dur, w.name(s.n))
 	}
 	return b.String()

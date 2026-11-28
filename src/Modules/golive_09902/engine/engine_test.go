@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -42,7 +44,7 @@ type capture struct {
 
 func segment(t *testing.T, ts []byte, segTime float64) *capture {
 	c := &capture{}
-	s := newSegmenter(segTime, func(d []byte, dur float64) error {
+	s := newSegmenter(segTime, func(d []byte, dur float64, _ bool) error {
 		c.segs = append(c.segs, d)
 		c.durs = append(c.durs, dur)
 		return nil
@@ -113,7 +115,7 @@ func TestAudioOnlySourceIsSegmented(t *testing.T) {
 	ts, _ := os.ReadFile(out)
 	clock := time.Unix(0, 0)
 	c := &capture{}
-	s := newSegmenter(4, func(d []byte, dur float64) error {
+	s := newSegmenter(4, func(d []byte, dur float64, _ bool) error {
 		c.segs = append(c.segs, d)
 		c.durs = append(c.durs, dur)
 		return nil
@@ -140,7 +142,7 @@ func TestPlaylistAndRetention(t *testing.T) {
 	dir := t.TempDir()
 	w := &hlsWriter{dir: dir, playlist: "7_.m3u8", pattern: "7_%d.ts", listSize: 3, keep: 2}
 	for i := 0; i < 8; i++ {
-		if err := w.write([]byte{0x47}, 4.0); err != nil {
+		if err := w.write([]byte{0x47}, 4.0, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -171,7 +173,7 @@ func TestRunFromHTTP(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "cfg.json")
-	_ = os.WriteFile(cfg, []byte(`{"fetch":{"user_agent":"UA-1","cookie":"a=b","headers":"X-Token: t1\r\nAccept: */*\r\n"}}`), 0600)
+	_ = os.WriteFile(cfg, []byte(`{"fetch":{"user_agent":"UA-1","cookie":"a=b","headers":"X-Token: t1\r\nAccept: */*\r\n"},"reconnect_sec":0}`), 0600)
 	prog := filepath.Join(dir, "9_.progress")
 	err := run(srv.URL+"/live/u/p/9.ts", cfg, dir+"/9_.m3u8", dir+"/9_%d.ts", 4, 6, 3, prog, "")
 	if err == nil || !strings.Contains(err.Error(), "closed the connection") {
@@ -230,10 +232,10 @@ func TestStallEndsTheRun(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "c.json")
-	_ = os.WriteFile(cfg, []byte(`{"read_timeout":1}`), 0600)
+	_ = os.WriteFile(cfg, []byte(`{"read_timeout":1,"reconnect_sec":0}`), 0600)
 	start := time.Now()
 	err := run(srv.URL+"/x.ts", cfg, dir+"/1_.m3u8", dir+"/1_%d.ts", 4, 6, 3, "", "")
-	if err == nil || !strings.Contains(err.Error(), "no data") || time.Since(start) > 5*time.Second {
+	if err == nil || !(strings.Contains(err.Error(), "no data") || strings.Contains(err.Error(), "sent nothing")) || time.Since(start) > 5*time.Second {
 		t.Fatalf("stall: %v after %s", err, time.Since(start))
 	}
 }
@@ -241,7 +243,7 @@ func TestStallEndsTheRun(t *testing.T) {
 func TestFirstSegmentsAreShortLikeHLSInitTime(t *testing.T) {
 	ts := sampleTS(t) // keyframes every 2 s, 20 s
 	c := &capture{}
-	s := newSegmenter(6, func(d []byte, dur float64) error {
+	s := newSegmenter(6, func(d []byte, dur float64, _ bool) error {
 		c.segs = append(c.segs, d)
 		c.durs = append(c.durs, dur)
 		return nil
@@ -268,7 +270,7 @@ func TestFirstSegmentsAreShortLikeHLSInitTime(t *testing.T) {
 
 func TestProgressReportsFpsAndRealSpeed(t *testing.T) {
 	ts := sampleTS(t, "-bf", "2") // B-frames: PTS out of order
-	s := newSegmenter(4, func([]byte, float64) error { return nil })
+	s := newSegmenter(4, func([]byte, float64, bool) error { return nil })
 	for i := 0; i+pktSize <= len(ts); i += pktSize {
 		_ = s.push(ts[i : i+pktSize])
 	}
@@ -299,7 +301,7 @@ func TestSourceFromConfig(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "c.json")
-	_ = os.WriteFile(cfg, []byte(`{"source":"`+srv.URL+`/live.ts"}`), 0600)
+	_ = os.WriteFile(cfg, []byte(`{"source":"`+srv.URL+`/live.ts","reconnect_sec":0}`), 0600)
 	err := runInit("", cfg, dir+"/3_.m3u8", dir+"/3_%d.ts", 6, 2, 6, 3, "", "")
 	if err == nil || !strings.Contains(err.Error(), "closed the connection") {
 		t.Fatalf("want the source read from the config file, got %v", err)
@@ -310,5 +312,98 @@ func TestSourceFromConfig(t *testing.T) {
 	}
 	if err := runInit("", "", dir+"/3_.m3u8", dir+"/3_%d.ts", 6, 2, 6, 3, "", ""); err == nil || !strings.Contains(err.Error(), "no source") {
 		t.Fatalf("missing source: %v", err)
+	}
+}
+
+// A source that drops after data flowed is reconnected: numbering goes on, the
+// playlist marks the discontinuity, and the engine exits only once the source
+// has been gone for reconnect_sec.
+func TestReconnectAfterDrop(t *testing.T) {
+	ts := sampleTS(t)
+	half := len(ts) / 2 / pktSize * pktSize
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1: // 10 s, then the provider drops the connection
+			w.Header().Set("Content-Type", "video/mp2t")
+			_, _ = w.Write(ts[:half])
+		case 2: // refusing with a 200 HTML page, as Xtream-style panels do
+			w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+			_, _ = w.Write([]byte("<html><body><h1>Max connections reached</h1></body></html>"))
+		case 3: // still refusing for a moment
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 4: // back: the whole 20 s, timestamps from the start again
+			w.Header().Set("Content-Type", "video/mp2t")
+			_, _ = w.Write(ts)
+		default: // gone for good
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "c.json")
+	_ = os.WriteFile(cfg, []byte(`{"source":"`+srv.URL+`/l.ts","reconnect_sec":6}`), 0600)
+	start := time.Now()
+	err := runInit("", cfg, dir+"/8_.m3u8", dir+"/8_%d.ts", 4, 0, 20, 3, "", "")
+	if err == nil || !strings.Contains(err.Error(), "source gone for 6s") {
+		t.Fatalf("want an exit after the reconnect window, got %v", err)
+	}
+	if el := time.Since(start); el > 15*time.Second {
+		t.Fatalf("took %s", el)
+	}
+	if calls.Load() < 5 {
+		t.Fatalf("want reconnect attempts, got %d requests", calls.Load())
+	}
+	pl, _ := os.ReadFile(dir + "/8_.m3u8")
+	if bytes.Count(pl, []byte("#EXT-X-DISCONTINUITY\n")) != 1 {
+		t.Fatalf("want one discontinuity:\n%s", pl)
+	}
+	names := regexp.MustCompile(`(?m)^8_(\d+)\.ts$`).FindAllSubmatch(pl, -1)
+	if len(names) < 6 { // ~2 segments before the drop... 10 s = 2-3 of 4 s; after: 20 s = 5
+		t.Fatalf("too few segments:\n%s", pl)
+	}
+	for i := 1; i < len(names); i++ {
+		a, _ := strconv.Atoi(string(names[i-1][1]))
+		b, _ := strconv.Atoi(string(names[i][1]))
+		if b != a+1 {
+			t.Fatalf("numbering must go on across the reconnect:\n%s", pl)
+		}
+	}
+	// the segment after the discontinuity starts with PAT, PMT and a keyframe
+	after := regexp.MustCompile(`#EXT-X-DISCONTINUITY\n#EXTINF:[0-9.]+,\n(8_\d+\.ts)`).FindSubmatch(pl)
+	seg, _ := os.ReadFile(filepath.Join(dir, string(after[1])))
+	var st tsState
+	st.observe(seg[:pktSize])
+	st.observe(seg[pktSize : 2*pktSize])
+	if st.videoPID == 0 {
+		t.Fatal("segment after the reconnect does not start with PAT/PMT")
+	}
+}
+
+func TestDiscontinuitySequenceCountsScrolledOutTags(t *testing.T) {
+	dir := t.TempDir()
+	w := &hlsWriter{dir: dir, playlist: "2_.m3u8", pattern: "2_%d.ts", listSize: 2, keep: 1}
+	for i := 0; i < 5; i++ {
+		_ = w.write([]byte{0x47}, 4, i == 1)
+	}
+	pl, _ := os.ReadFile(filepath.Join(dir, "2_.m3u8"))
+	if !bytes.Contains(pl, []byte("#EXT-X-DISCONTINUITY-SEQUENCE:1\n")) || bytes.Contains(pl, []byte("#EXT-X-DISCONTINUITY\n")) {
+		t.Fatalf("playlist:\n%s", pl)
+	}
+}
+
+func TestHTMLAnswerIsNotASource(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+		_, _ = w.Write([]byte("<html><head><title>x</title></head><body><p>Your line has expired</p></body></html>"))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	err := run(srv.URL+"/l.ts", "", dir+"/1_.m3u8", dir+"/1_%d.ts", 4, 6, 3, "", "")
+	if err == nil || !strings.Contains(err.Error(), "no MPEG-TS") || !strings.Contains(err.Error(), "Your line has expired") {
+		t.Fatalf("want the provider's message, got %v", err)
+	}
+	if _, statErr := os.Stat(dir + "/1_.m3u8"); statErr == nil {
+		t.Fatal("no playlist may be written from an HTML answer")
 	}
 }

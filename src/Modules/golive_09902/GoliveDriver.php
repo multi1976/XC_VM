@@ -57,15 +57,23 @@ final class GoliveDriver implements SourceDriverInterface {
 	/**
 	 * Called in ffprobe's place before a start, a failover and the priority
 	 * return: the engine must be runnable and the source must answer MPEG-TS
-	 * within a few seconds. Only the first packets are read, then the
-	 * connection is closed.
+	 * within a few seconds (two tries of 4 s at most, a second apart). Only the
+	 * first packets are read, then the connection is closed.
 	 */
 	public function available(int $streamId, string $url): bool {
 		$rUpstream = self::upstream($url);
 		if ($rUpstream === null || !is_executable(self::binaryPath())) {
 			return false;
 		}
-		return self::looksLikeTs($rUpstream, self::lastFetch($streamId));
+		$rFetch = self::lastFetch($streamId);
+		if (self::looksLikeTs($rUpstream, $rFetch)) {
+			return true;
+		}
+		// A provider often refuses for a moment right after a connection of
+		// this line closed; one more try keeps that from counting as one of
+		// the stop_failures failed starts.
+		sleep(1);
+		return self::looksLikeTs($rUpstream, $rFetch);
 	}
 
 	/** The fetch options of the stream's last start (written by buildArgv), so the check asks like the engine does. */
@@ -135,7 +143,7 @@ final class GoliveDriver implements SourceDriverInterface {
 			CURLOPT_FOLLOWLOCATION => true,
 			CURLOPT_MAXREDIRS      => 5,
 			CURLOPT_CONNECTTIMEOUT => 3,
-			CURLOPT_TIMEOUT        => 6,
+			CURLOPT_TIMEOUT        => 4,
 			CURLOPT_USERAGENT      => (string) (($fetch['user_agent'] ?? '') !== '' ? $fetch['user_agent'] : 'VLC/3.0.20 LibVLC/3.0.20'),
 			CURLOPT_HTTPHEADER     => $rHeaders,
 			CURLOPT_SSL_VERIFYPEER => false,

@@ -98,6 +98,11 @@ final class GoliveDriverTest extends TestCase {
 		$this->assertFalse($d->available(1, 'golive://127.0.0.1:1/live.ts'), 'nothing listening');
 	}
 
+	public function testAvailableRetriesAMomentaryRefusal(): void {
+		$port = $this->startServer();
+		$this->assertTrue((new GoliveDriver())->available(1, "golive://127.0.0.1:$port/flaky.ts"), 'refused once, then answers');
+	}
+
 	public function testAvailableSendsTheLastFetchOptions(): void {
 		$port = $this->startServer();
 		(new GoliveDriver())->buildArgv($this->ctx(55, ['user_agent' => 'Needed-UA']));
@@ -122,7 +127,11 @@ final class GoliveDriverTest extends TestCase {
 <?php
 $p = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $pkt = "\x47\x00\x00\x10" . str_repeat("\xff", 184);
-if ($p === '/live.ts' || ($p === '/ua-only.ts' && ($_SERVER['HTTP_USER_AGENT'] ?? '') === 'Needed-UA')) {
+$flaky = sys_get_temp_dir() . '/golive-flaky-' . $_SERVER['SERVER_PORT'];
+if ($p === '/flaky.ts' && !file_exists($flaky)) {
+	touch($flaky);
+	http_response_code(503);
+} elseif ($p === '/live.ts' || $p === '/flaky.ts' || ($p === '/ua-only.ts' && ($_SERVER['HTTP_USER_AGENT'] ?? '') === 'Needed-UA')) {
 	header('Content-Type: video/mp2t');
 	echo str_repeat($pkt, 400);
 } elseif ($p === '/notts') {

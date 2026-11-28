@@ -19,7 +19,7 @@ Core keeps a channel on ffmpeg (and logs `source #N skipped: …`) when it uses
 transcoding, a logo, a custom ffmpeg command, a track map, RTMP output, an
 external push or a delay. The stream list shows the producer as **module**.
 
-## What the engine does (0.2.0)
+## What the engine does (0.3.0)
 
 - One HTTP(S) GET of an MPEG-TS source, with the stream's user agent, proxy,
   cookie and headers. The source URL and those options are passed in a 0600
@@ -35,10 +35,30 @@ external push or a delay. The stream list shows the producer as **module**.
   `total_size`, `out_time_us` and the real `speed` (media time / wall time).
 - Log lines carry the date and time.
 - The fanout ingest socket when core passes one.
-- Exits (exit 1) when the source closes, answers non-200, sends HLS, or sends
-  nothing for 15 s; core then restarts or fails over.
+- Reconnects like ffmpeg's `-reconnect`: once data has flowed, a source that
+  closes, errors or sends nothing for 15 s is retried (0.5, 1, 2, 2 … s) for up
+  to 40 s, inside core's 60 s stall budget. Segment numbering goes on and the
+  playlist marks `#EXT-X-DISCONTINUITY`, so clients stay connected. Only then
+  does the engine exit; a source that fails on the first connection exits at
+  once so core can fail over. Without this, three quick failed starts reached
+  `stop_failures` (default 3) and core left the channel down.
+- A connection counts only once its first bytes are MPEG-TS: a provider that
+  refuses with HTTP 200 and an HTML page (connection limit, expired line) is a
+  failure, retried like a drop, and its message is logged.
+- `available()` tries twice, a second apart, so a provider refusing for a
+  moment right after a drop is not a failed start.
 
-Not yet: HLS sources, failover inside the engine, an offline slate.
+Not yet: HLS sources, failover inside the engine, an offline slate, paced
+fanout ingest.
+
+## Update an installed module
+
+```bash
+cd /root/golive-src && git pull && bash src/Modules/golive_09902/update.sh
+```
+
+Then restart the golive channels from the panel. Do not run `console.php
+status` for an update.
 
 ## Build
 
