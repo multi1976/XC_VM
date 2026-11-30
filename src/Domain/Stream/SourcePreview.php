@@ -11,8 +11,8 @@ use XcVm\Infrastructure\Database\DatabaseAware;
  *
  * One ffmpeg run opens the source with the stream's own fetch options, skips
  * to the first keyframe after SEEK_SEC (past the connect burst and the
- * provider's splash), decodes only that keyframe and writes a small JPEG to
- * stdout. Nothing is stored: the caller sends the picture to the browser.
+ * provider's splash), decodes only that keyframe and writes a JPEG of up to
+ * WIDTH pixels to stdout. Nothing is stored: the caller sends the picture to the browser.
  *
  * A check is one more connection to the provider. accountOnAir() tells when
  * the source's account is already feeding a running stream and the provider
@@ -26,8 +26,8 @@ final class SourcePreview {
 	public const SEEK_SEC = 3;
 	/** Hard limit for the whole run. */
 	public const TIMEOUT_SEC = 25;
-	/** Width of the picture; the height follows the source's shape. */
-	public const WIDTH = 320;
+	/** Largest width of the picture (a smaller source keeps its own); the height follows its shape. Large enough to read a channel logo. */
+	public const WIDTH = 960;
 	/** Schemes ffmpeg may open from here. */
 	public const SCHEMES = ['http', 'https', 'rtmp', 'rtmps', 'rtsp', 'udp', 'rtp', 'srt'];
 	/** First path segments of an Xtream-style URL before <user>/<pass>/<id>. */
@@ -61,7 +61,7 @@ final class SourcePreview {
 		}
 		// keyframes only are decoded; the output seek drops what comes before SEEK_SEC
 		array_push($rArgv, '-skip_frame', 'nokey', '-i', $rUrl, '-map', '0:v:0', '-ss', (string) self::SEEK_SEC, '-frames:v', '1',
-			'-vf', 'scale=' . self::WIDTH . ':-2', '-q:v', '6', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1');
+			'-vf', "scale='min(" . self::WIDTH . ",iw)':-2", '-q:v', '4', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1');
 		return $rArgv;
 	}
 

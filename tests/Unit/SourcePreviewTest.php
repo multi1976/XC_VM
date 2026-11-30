@@ -32,6 +32,7 @@ final class SourcePreviewTest extends TestCase {
 		$this->assertSame("X-A: 1\nX-B: 2\r\n", $rArgv[array_search('-headers', $rArgv, true) + 1]);
 		$this->assertLessThan(array_search('-i', $rArgv, true), array_search('-skip_frame', $rArgv, true), '-skip_frame nokey is an input option');
 		$this->assertSame('pipe:1', end($rArgv));
+		$this->assertContains("scale='min(960,iw)':-2", $rArgv, 'at most 960 px wide, no upscaling');
 		$rRtmp = SourcePreview::command('ffmpeg', 'rtmp://x/app/key', ['user_agent' => 'UA']);
 		$this->assertNotContains('-user_agent', $rRtmp, 'HTTP options only for http(s)');
 	}
@@ -42,9 +43,9 @@ final class SourcePreviewTest extends TestCase {
 		$this->assertTrue($rResult['ok'], $rResult['error']);
 		$rSize = getimagesizefromstring((string) $rResult['jpeg']);
 		$this->assertSame(IMAGETYPE_JPEG, $rSize[2]);
-		$this->assertSame(SourcePreview::WIDTH, $rSize[0]);
-		$this->assertSame(180, $rSize[1], '16:9 source, height follows');
-		$this->assertLessThan(40000, strlen((string) $rResult['jpeg']), 'a small picture');
+		$this->assertSame(640, $rSize[0], 'a source narrower than WIDTH keeps its own size, never upscaled');
+		$this->assertSame(360, $rSize[1], 'height follows the source');
+		$this->assertLessThan(150000, strlen((string) $rResult['jpeg']));
 	}
 
 	public function testReasonsWhenThereIsNoPicture(): void {

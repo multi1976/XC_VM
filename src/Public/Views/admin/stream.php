@@ -929,11 +929,47 @@ LayoutRenderer::renderFooter('admin');
         function previewHtml(r, small) {
             if (r && r.ok) {
                 var t = new Date((r.taken || 0) * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-                return '<figure class="m-0 mt-2"><img src="' + r.image + '" alt="" class="rounded border" style="width:' + (small ? '120px' : '240px') + ';max-width:100%;display:block">' +
+                return '<figure class="m-0 mt-2"><img src="' + r.image + '" alt="" class="rounded border js-shot" title="' + esc(<?= json_encode($language::get('click_to_enlarge') ?: 'Click to enlarge'); ?>).replace(/"/g, '&quot;') + '" style="width:' + (small ? '120px' : '240px') + ';max-width:100%;display:block;cursor:zoom-in">' +
                     (small ? '' : '<figcaption class="small text-body-secondary mt-1">' + esc(t) + '</figcaption>') + '</figure>';
             }
             return '<span class="badge bg-label-danger text-wrap text-start mt-1"><i class="icon-base ti tabler-photo-off me-1"></i>' + esc((r && r.error) || errText) + '</span>';
         }
+        // A picture opens large on top of everything (the Providers list too):
+        // a click or Esc closes it.
+        var shotZoom = null;
+        function closeShot() {
+            if (shotZoom) {
+                shotZoom.remove();
+                shotZoom = null;
+            }
+        }
+        document.addEventListener('click', function(e) {
+            var img = e.target.closest ? e.target.closest('.js-shot') : null;
+            if (!img) {
+                return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            closeShot();
+            shotZoom = document.createElement('div');
+            shotZoom.setAttribute('role', 'dialog');
+            shotZoom.setAttribute('aria-modal', 'true');
+            shotZoom.style.cssText = 'position:fixed;inset:0;z-index:2100;background:rgba(10,14,25,.85);display:flex;align-items:center;justify-content:center;cursor:zoom-out;padding:2vh 2vw';
+            var big = document.createElement('img');
+            big.src = img.src;
+            big.alt = '';
+            big.style.cssText = 'max-width:96vw;max-height:94vh;border-radius:8px;box-shadow:0 8px 40px rgba(0,0,0,.5);image-rendering:auto';
+            shotZoom.appendChild(big);
+            shotZoom.addEventListener('click', closeShot);
+            document.body.appendChild(shotZoom);
+        }, true);
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape' && shotZoom) {
+                e.stopPropagation();
+                closeShot();
+            }
+        }, true);
+
         var checking = false;
         function checkSource(row, force) {
             var url = row.querySelector('.src-input').value.trim();
