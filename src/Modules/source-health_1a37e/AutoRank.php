@@ -305,7 +305,9 @@ final class AutoRank {
 		if (count($rRows) < 2) {
 			return ['state' => $rClear($rState), 'decision' => null];
 		}
-		$rOff = static fn (array $r): bool => in_array((string) ($rAudit[md5(trim((string) $r['source']))]['status'] ?? ''), ['dead', 'down'], true);
+		// A source on air now is working, whatever Source Audit found earlier:
+		// its dead or down is stale, and nothing safe may be built on it.
+		$rOff = static fn (array $r): bool => empty($r['running']) && in_array((string) ($rAudit[md5(trim((string) $r['source']))]['status'] ?? ''), ['dead', 'down'], true);
 		$rFirst = $rRows[0];
 		$rFirstValue = SourceHealthCalculator::rankValue($rFirst);
 		$rMain = self::mainProfile($rRows);
@@ -421,7 +423,9 @@ final class AutoRank {
 			// The first never got on air, the proposed one did and passed its probes:
 			// not a working source, but clearly the better of the two.
 			$rOldBad && $rOldUp === 0 && $rNewUp > 0 && $rNewFails <= self::PARTLY_FAILS && ($rProbes === 0 || (int) $rNew['probe_ok'] * 2 >= $rProbes) => 'partly',
-			!$rNewWorks && (!$rOldBad || $rRate($rNewFails, $rNewUp) > 2 * $rRate($rOldFails, $rOldUp)) => 'hurt',
+			// In place of a source Source Audit found off, a failing one is no worse
+			// unless the old one held after all.
+			!$rNewWorks && (!$rOldBad || (!$rOldOff && $rRate($rNewFails, $rNewUp) > 2 * $rRate($rOldFails, $rOldUp))) => 'hurt',
 			$rOldBad                                                               => 'both_failed',
 			default                                                                => 'same',
 		};

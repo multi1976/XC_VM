@@ -454,9 +454,10 @@ JS;
 			$rSources = array_values(array_filter(array_map(static fn ($v): string => is_string($v) ? trim($v) : '', (array) json_decode(SourceHealthRepository::raw((string) ($r['sources'] ?? '')), true))));
 			$rLabel = static function (string $rHash, int $rIndex, string $rProfile = '') use ($rSources, $h): string {
 				$rTag = $rProfile !== '' && $rProfile !== '?' ? ' <span class="badge bg-label-dark" title="profile group: A is the one the stream is watched with">' . $h($rProfile) . '</span>' : '';
+				// The place it had when the record was made; where it is now, if that changed (an applied record).
 				foreach ($rSources as $i => $rSource) {
 					if (md5($rSource) === $rHash) {
-						return '<strong>#' . ($i + 1) . '</strong>' . $rTag . ' <code class="small">' . $h(SourceHealthTab::mask($rSource)) . '</code>';
+						return '<strong>#' . ($rIndex + 1) . '</strong>' . $rTag . ($i !== $rIndex ? ' <span class="text-muted small">now #' . ($i + 1) . '</span>' : '') . ' <code class="small">' . $h(SourceHealthTab::mask($rSource)) . '</code>';
 					}
 				}
 				return '<strong>#' . ($rIndex + 1) . '</strong>' . $rTag . ' <span class="text-muted small">(no longer in the stream)</span>';

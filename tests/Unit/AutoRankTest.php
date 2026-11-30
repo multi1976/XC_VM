@@ -32,7 +32,7 @@ final class AutoRankTest extends TestCase {
 	}
 
 	private static function row(int $rIndex, string $rSource, ?int $rScore, string $rConfidence, int $rUptime = 7200, int $rProbeOk = 0, string $rProfile = ''): array {
-		return ['index' => $rIndex, 'source' => $rSource, 'score' => $rScore, 'confidence' => $rConfidence, 'uptime_sec' => $rUptime, 'probe_ok' => $rProbeOk, 'running' => $rIndex === 0, 'profile' => $rProfile];
+		return ['index' => $rIndex, 'source' => $rSource, 'score' => $rScore, 'confidence' => $rConfidence, 'uptime_sec' => $rUptime, 'probe_ok' => $rProbeOk, 'running' => false, 'profile' => $rProfile];
 	}
 
 	public function testHysteresisAndWhatMayBePutFirst(): void {
@@ -41,7 +41,7 @@ final class AutoRankTest extends TestCase {
 		$this->assertNull(AutoRank::decide($rClose, [], null, $t)['decision']);                         // 10 points: not clearly better
 		$this->assertSame(0, AutoRank::decide($rClose, [], null, $t)['state']['pending_count']);
 
-		$rClear = [self::row(0, self::A, 40, 'high'), self::row(1, self::B, 90, 'high')];
+		$rClear = [['running' => true] + self::row(0, self::A, 40, 'high'), self::row(1, self::B, 90, 'high')];
 		$r1 = AutoRank::decide($rClear, [], null, $t);
 		$this->assertNull($r1['decision']);                                                             // once is not enough
 		$this->assertSame(1, $r1['state']['pending_count']);
@@ -91,6 +91,13 @@ final class AutoRankTest extends TestCase {
 		// it would have replaced was off by Source Audit already: no worse, both bad.
 		$this->assertSame('both_failed', AutoRank::verdict($o(0, 0, 0), $n(0, 0, 0, 0, 12), true));
 		$this->assertTrue(AutoRank::oldWasOff('the next in line, #2, is dead by Source Audit'));
+		// ZDF, 28.11: Source Audit had the first down, but it was on air: that is no safe change.
+		$rOnAir = [['running' => true] + self::row(0, self::A, 40, 'high'), self::row(1, self::B, 50, 'high')];
+		$rAuditFirst = [md5(self::A) => ['status' => 'down']];
+		$this->assertSame(0, AutoRank::decide($rOnAir, $rAuditFirst, null, $t)['state']['pending_count']);
+		// Kabel Eins Doku: the first was dead by Source Audit, both failed the day after: no worse.
+		$this->assertSame('both_failed', AutoRank::verdict($o(0, 1, 58), $n(1, 4, 60, 2, 6), true));
+		$this->assertSame('hurt', AutoRank::verdict($o(0, 1, 58), $n(1, 4, 60, 2, 6), false));
 		// Milan Channel: the first never got on air (34 failed starts), the proposed one ran 13 min and passed 8 of 10 probes.
 		$this->assertSame('partly', AutoRank::verdict($o(0, 34, 0), $n(0, 1, 780, 8, 10), true));
 		$this->assertSame('helped', AutoRank::verdict($o(0, 5, 0), $n(0, 0, 43, 8, 8), true));                 // ZDF Info
@@ -189,6 +196,7 @@ final class AutoRankTest extends TestCase {
 			$rPage = SourceAuditPage::render(['view' => 'rank'], $rNow + AutoRank::EVAL_EVERY_SEC);
 			$this->assertStringContainsString('id="sa-autorank-apply" checked', $rPage);
 			$this->assertStringContainsString('>applied</a>', $rPage);
+			$this->assertStringContainsString('<strong>#2</strong> <span class="text-muted small">now #1</span>', $rPage);   // where it was when recorded, and where it is now
 			$this->assertStringContainsString('safe changes on', $rPage);
 			$this->assertStringContainsString('reordered by auto-rank', SourceAuditPage::render(['view' => 'changes'], $rNow + AutoRank::EVAL_EVERY_SEC));
 
