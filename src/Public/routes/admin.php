@@ -501,6 +501,7 @@ $router->api('streamlist', [StreamToolsAjaxController::class, 'streamlist']);
 $router->api('adaptivelist', [StreamToolsAjaxController::class, 'adaptivelist']);
 $router->api('titlesync', [StreamToolsAjaxController::class, 'titlesync']);
 $router->api('probe_stream', [StreamToolsAjaxController::class, 'probeStream']);
+$router->api('source_preview', [StreamToolsAjaxController::class, 'sourcePreview']);
 $router->api('check_stream', [StreamToolsAjaxController::class, 'checkStream']);
 $router->api('check_proxy', [StreamToolsAjaxController::class, 'checkProxy']);
 $router->api('get_episode_ids', [StreamToolsAjaxController::class, 'getEpisodeIds']);

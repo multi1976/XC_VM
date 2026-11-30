@@ -155,6 +155,7 @@ $rTitle = $rIsEdit ? $rStream['stream_display_name'] : ($rIsImport ? 'Import Str
                                         <button class="btn btn-label-secondary btn-src-up" type="button"><i class="icon-base ti tabler-chevron-up"></i></button>
                                         <button class="btn btn-label-secondary btn-src-down" type="button"><i class="icon-base ti tabler-chevron-down"></i></button>
                                         <input type="text" name="stream_source[]" class="form-control src-input" value="<?= htmlspecialchars((string) $rSource, ENT_QUOTES); ?>">
+                                        <button class="btn btn-label-info btn-src-check" type="button" title="<?= htmlspecialchars((string) ($language::get('check_source') ?: 'Check this source: codecs and a picture of what it shows'), ENT_QUOTES); ?>"><i class="icon-base ti tabler-eye"></i></button>
                                         <button class="btn btn-label-danger btn-src-remove" type="button"><i class="icon-base ti tabler-x"></i></button>
                                     </div>
                                     <div class="src-info small text-body-secondary mt-1"></div>
@@ -869,6 +870,10 @@ LayoutRenderer::renderFooter('admin');
                     row.parentNode.insertBefore(row, row.previousElementSibling);
                 } else if (btn.classList.contains('btn-src-down') && row.nextElementSibling) {
                     row.parentNode.insertBefore(row.nextElementSibling, row);
+                } else if (btn.classList.contains('btn-src-check')) {
+                    checkSource(row, false);
+                } else if (btn.classList.contains('js-src-force')) {
+                    checkSource(row, true);
                 } else if (btn.classList.contains('btn-src-remove')) {
                     if (list.querySelectorAll('.source-row').length > 1) {
                         row.remove();
@@ -913,6 +918,56 @@ LayoutRenderer::renderFooter('admin');
             });
             var server = (onlineSrv[1] !== undefined) ? onlineSrv[1].id : '';
             return './api?action=probe_stream&url=' + encodeURIComponent(url) + '&user_agent=' + encodeURIComponent($('#user_agent').val()) + '&proxy=' + encodeURIComponent($('#http_proxy').val()) + '&cookies=' + encodeURIComponent($('#cookie').val()) + '&headers=' + encodeURIComponent($('#headers').val()) + '&server=' + server;
+        }
+
+        // A picture of what a source shows now, taken on MAIN with the stream's
+        // fetch options (action=source_preview). One source at a time: each check
+        // is a connection to the provider.
+        function previewURL(url, force) {
+            return './api?action=source_preview&url=' + encodeURIComponent(url) + '&user_agent=' + encodeURIComponent($('#user_agent').val() || '') + '&proxy=' + encodeURIComponent($('#http_proxy').val() || '') + '&cookies=' + encodeURIComponent($('#cookie').val() || '') + '&headers=' + encodeURIComponent($('#headers').val() || '') + (force ? '&force=1' : '');
+        }
+        function previewHtml(r, small) {
+            if (r && r.ok) {
+                var t = new Date((r.taken || 0) * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+                return '<figure class="m-0 mt-2"><img src="' + r.image + '" alt="" class="rounded border" style="width:' + (small ? '120px' : '240px') + ';max-width:100%;display:block">' +
+                    (small ? '' : '<figcaption class="small text-body-secondary mt-1">' + esc(t) + '</figcaption>') + '</figure>';
+            }
+            return '<span class="badge bg-label-danger text-wrap text-start mt-1"><i class="icon-base ti tabler-photo-off me-1"></i>' + esc((r && r.error) || errText) + '</span>';
+        }
+        var checking = false;
+        function checkSource(row, force) {
+            var url = row.querySelector('.src-input').value.trim();
+            var info = row.querySelector('.src-info');
+            if (!url || checking) {
+                return;
+            }
+            checking = true;
+            info.innerHTML = probingBadge;
+            // The picture first: it is refused before any connection when the
+            // account feeds a running stream; then the codecs, one connection after
+            // the other.
+            $.ajax({url: previewURL(url, force), dataType: 'json', timeout: 45000}).done(function(r) {
+                if (r && r.conflict) {
+                    info.innerHTML = '<div class="alert alert-warning py-2 px-3 mt-1 mb-0 small">' + esc(r.error) +
+                        ' <button type="button" class="btn btn-sm btn-warning ms-1 js-src-force">' + esc(<?= json_encode($language::get('check_anyway') ?: 'Check anyway'); ?>) + '</button></div>';
+                    checking = false;
+                    return;
+                }
+                var shot = previewHtml(r, false);
+                if (!r || !r.ok) {
+                    info.innerHTML = shot; // no picture: the codecs would fail the same way
+                    checking = false;
+                    return;
+                }
+                info.innerHTML = probingBadge + shot;
+                $.get(probeURL(url)).always(function(data) {
+                    info.innerHTML = renderProbe(typeof data === 'string' ? data : '') + shot;
+                    checking = false;
+                });
+            }).fail(function() {
+                info.innerHTML = previewHtml(null, false);
+                checking = false;
+            });
         }
 
         var scanBtn = document.getElementById('scan-sources');
@@ -1092,20 +1147,51 @@ LayoutRenderer::renderFooter('admin');
                 button.classList.add('btn-label-info');
                 button.setAttribute('aria-live', 'polite');
                 button.disabled = true;
-                providerProbeRequest = $.ajax({ url: probeURL(button.dataset.url), dataType: 'html', timeout: 45000 })
-                    .done(function(data) {
+                // The picture first, in place of the logo: refused before any
+                // connection when the account feeds a running stream. Then the codecs.
+                var row = button.closest ? button.closest('tr') : null;
+                var cell = row ? row.querySelector('td') : null;
+                var probing = false;
+                var finish = function() {
+                    button.disabled = false;
+                    if (sequence === providerProbeSequence) { providerProbeRequest = null; }
+                };
+                var mark = function(text, tone) {
+                    if (sequence !== providerProbeSequence) { return; }
+                    button.textContent = text;
+                    button.classList.remove('btn-label-info');
+                    button.classList.add(tone);
+                };
+                var probe = function() {
+                    probing = true;
+                    providerProbeRequest = $.ajax({ url: probeURL(button.dataset.url), dataType: 'html', timeout: 45000 })
+                        .done(function(data) {
+                            if (sequence !== providerProbeSequence) { return; }
+                            var rows = $('<div>').html(data).find('tr');
+                            var online = rows.length > 1;
+                            var details = online ? rows.eq(1).find('td').map(function() { return $(this).text().replace(/\s+/g, ' ').trim(); }).get().slice(0, 4).filter(Boolean).join(' · ') : '';
+                            mark(online ? <?= json_encode($language::get('online')); ?> + (details ? ' · ' + details : '') : <?= json_encode($language::get('probe_failed')); ?>, online ? 'btn-label-success' : 'btn-label-danger');
+                        })
+                        .fail(function() { mark(<?= json_encode($language::get('probe_failed')); ?>, 'btn-label-danger'); })
+                        .always(finish);
+                };
+                providerProbeRequest = $.ajax({ url: previewURL(button.dataset.url, false), dataType: 'json', timeout: 45000 })
+                    .done(function(r) {
                         if (sequence !== providerProbeSequence) { return; }
-                        var rows = $('<div>').html(data).find('tr');
-                        var online = rows.length > 1;
-                        var details = online ? rows.eq(1).find('td').map(function() { return $(this).text().replace(/\s+/g, ' ').trim(); }).get().slice(0, 4).filter(Boolean).join(' · ') : '';
-                        button.textContent = online ? <?= json_encode($language::get('online')); ?> + (details ? ' · ' + details : '') : <?= json_encode($language::get('probe_failed')); ?>;
-                        button.classList.remove('btn-label-info');
-                        button.classList.add(online ? 'btn-label-success' : 'btn-label-danger');
+                        if (r && r.conflict) {
+                            if (cell) { cell.innerHTML = '<span class="badge bg-label-warning text-wrap" title="' + escAttr(r.error) + '">' + esc(<?= json_encode($language::get('account_busy') ?: 'Account in use'); ?>) + '</span>'; }
+                            mark(<?= json_encode($language::get('account_busy') ?: 'Account in use'); ?>, 'btn-label-warning');
+                            return;
+                        }
+                        if (cell) { cell.innerHTML = previewHtml(r, true); }
+                        probe();
                     })
-                    .fail(function() { if (sequence === providerProbeSequence) { button.textContent = <?= json_encode($language::get('probe_failed')); ?>; button.classList.remove('btn-label-info'); button.classList.add('btn-label-danger'); } })
+                    .fail(function() {
+                        // no picture (or closed): the codecs still tell whether it plays
+                        if (sequence === providerProbeSequence) { probe(); }
+                    })
                     .always(function() {
-                        button.disabled = false;
-                        if (sequence === providerProbeSequence) { providerProbeRequest = null; }
+                        if (!probing) { finish(); }
                     });
             });
             document.getElementById('providerModal').addEventListener('hidden.bs.modal', function() {

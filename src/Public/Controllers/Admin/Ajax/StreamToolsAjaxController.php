@@ -12,6 +12,7 @@ use XcVm\Core\Util\StreamUtils;
 use XcVm\Domain\Server\ServerRepository;
 use XcVm\Domain\Stream\StreamRepository;
 use XcVm\Domain\Stream\ProviderService;
+use XcVm\Domain\Stream\SourcePreview;
 use XcVm\Streaming\Codec\FfmpegPaths;
 
 /**
@@ -162,6 +163,47 @@ class StreamToolsAjaxController extends BaseAjaxController {
 		}
 
 		$this->json($rReturn, JSON_PARTIAL_OUTPUT_ON_ERROR);
+	}
+
+	/**
+	 * action=source_preview — a picture of what a source shows now (JSON:
+	 * ok, image as a data: URL, error; or conflict when its provider account
+	 * feeds a running stream with no connection to spare, unless force=1).
+	 * Taken on MAIN with the stream's fetch options; nothing is stored.
+	 */
+	public function sourcePreview(): never {
+		$this->requireXhr();
+		$this->gateAny([['adv', 'add_stream'], ['adv', 'edit_stream']]);
+		$rURL = trim((string) RequestManager::get('url', ''));
+		if (RequestManager::has('provider_id') || RequestManager::has('provider_stream_id')) {
+			$rURL = (string) ProviderService::liveSourceUrl(intval(RequestManager::get('provider_id')), intval(RequestManager::get('provider_stream_id')));
+		}
+		// A module's source (golive://…) is previewed at the address it reads.
+		$rDriver = SourceDriverRegistry::for($rURL);
+		if ($rDriver !== null) {
+			$rUpstream = method_exists($rDriver, 'upstream') ? $rDriver::upstream($rURL) : null;
+			if (!is_string($rUpstream) || $rUpstream === '') {
+				$this->json(['ok' => false, 'error' => 'This source is read by a module; it cannot be previewed here.']);
+			}
+			$rURL = $rUpstream;
+		}
+		if ($rURL === '') {
+			$this->json(['ok' => false, 'error' => 'No source address.']);
+		}
+		if ((string) RequestManager::get('force', '') !== '1' && ($rBusy = SourcePreview::accountOnAir($rURL)) !== null) {
+			$this->json(['ok' => false, 'conflict' => true, 'stream' => $rBusy['name'],
+				'error' => 'This provider account is feeding "' . $rBusy['name'] . '" now and has no connection to spare: a check may knock that stream off.']);
+		}
+		set_time_limit(SourcePreview::TIMEOUT_SEC + 10);
+		$rResult = SourcePreview::grab((string) FfmpegPaths::cpu(), $rURL, [
+			'user_agent' => RequestManager::get('user_agent'),
+			'proxy' => RequestManager::get('proxy'),
+			'cookies' => RequestManager::get('cookies'),
+			'headers' => RequestManager::get('headers'),
+		]);
+		$this->json($rResult['ok']
+			? ['ok' => true, 'image' => 'data:image/jpeg;base64,' . base64_encode((string) $rResult['jpeg']), 'taken' => time()]
+			: ['ok' => false, 'error' => $rResult['error']]);
 	}
 
 	/** action=probe_stream — probe a source URL and echo an HTML info table. */
