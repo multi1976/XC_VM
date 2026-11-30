@@ -9,3 +9,4 @@ DROP TABLE IF EXISTS `source_health_rank_decisions`;
 DROP TABLE IF EXISTS `source_health_rank_state`;
 DROP TABLE IF EXISTS `source_health_settings`;
 DROP TABLE IF EXISTS `source_health_loops`;
+DROP TABLE IF EXISTS `source_health_aliases`;

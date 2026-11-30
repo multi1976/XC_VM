@@ -151,6 +151,21 @@ class SourceHealthController extends BaseAjaxController {
 		$this->ok(['apply' => AutoRank::applying()]);
 	}
 
+	/** `api?action=source_audit_alias` — point a deleted stream's ID at another stream (op=add), or stop (op=remove). */
+	public function alias(): never {
+		$this->requireXhr();
+		$this->gateAny([['adv', 'edit_stream']]);
+		$rOp = (string) RequestManager::get('op', '');
+		$rOld = (int) RequestManager::get('old', 0);
+		if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !in_array($rOp, ['add', 'remove'], true) || $rOld <= 0) {
+			$this->fail();
+		}
+		$r = $rOp === 'add'
+			? StreamAliases::add($rOld, (int) RequestManager::get('new', 0), (int) ($GLOBALS['rUserInfo']['id'] ?? 0) ?: null, time())
+			: StreamAliases::remove($rOld);
+		$r['ok'] ? $this->ok($r) : $this->fail(['message' => $r['error']]);
+	}
+
 	/** `api?action=source_audit_undo` — put a batch of changes back. */
 	public function undo(): never {
 		$this->requireXhr();

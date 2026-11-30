@@ -21,7 +21,7 @@ final class SourceAuditPage {
 	/** @param array<string, mixed> $rQuery the page's GET parameters (status, host) */
 	public static function render(array $rQuery, int $rNow): string {
 		$h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
-		$rView = in_array($rQuery['view'] ?? '', ['streams', 'find', 'rank', 'loops', 'accounts', 'changes'], true) ? (string) $rQuery['view'] : 'sources';
+		$rView = in_array($rQuery['view'] ?? '', ['streams', 'find', 'rank', 'loops', 'aliases', 'accounts', 'changes'], true) ? (string) $rQuery['view'] : 'sources';
 		$rLoopsAll = LoopGuard::all();
 		$rLoopCount = array_sum(array_map(static fn (array $s): int => count(array_filter($s, static fn (array $l): bool => $l['kind'] === 'loop')), $rLoopsAll));
 		$rTabs = '<ul class="nav nav-tabs mb-3"><li class="nav-item"><a class="nav-link' . ($rView === 'sources' ? ' active' : '') . '" href="./source_audit">Sources</a></li>'
@@ -29,6 +29,7 @@ final class SourceAuditPage {
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'find' ? ' active' : '') . '" href="./source_audit?view=find">Find sources</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'rank' ? ' active' : '') . '" href="./source_audit?view=rank">Auto-rank ' . (AutoRank::applying() ? '<span class="badge bg-label-success">safe changes on</span>' : '<span class="badge bg-label-secondary">shadow</span>') . '</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'loops' ? ' active' : '') . '" href="./source_audit?view=loops">Loops <span class="badge ' . ($rLoopCount > 0 ? 'bg-danger' : 'bg-label-secondary') . '">' . $rLoopCount . '</span></a></li>'
+			. '<li class="nav-item"><a class="nav-link' . ($rView === 'aliases' ? ' active' : '') . '" href="./source_audit?view=aliases">Old IDs</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'accounts' ? ' active' : '') . '" href="./source_audit?view=accounts">Provider accounts</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'changes' ? ' active' : '') . '" href="./source_audit?view=changes">Changes &amp; undo</a></li></ul>';
 		if ($rView === 'accounts') {
@@ -36,6 +37,9 @@ final class SourceAuditPage {
 		}
 		if ($rView === 'changes') {
 			return $rTabs . self::changes($rNow) . self::actionScript();
+		}
+		if ($rView === 'aliases') {
+			return $rTabs . self::aliases($rNow);
 		}
 		if ($rView === 'loops') {
 			return $rTabs . self::loops($rLoopsAll, $rNow) . self::actionScript();
@@ -436,6 +440,89 @@ JS;
 				. '<td>' . ($rLoop ? '<button type="button" class="btn btn-sm py-0 btn-outline-danger sa-act" data-do="move_end" data-items="' . $h(json_encode([[(int) $r['stream']['id'], $r['hash']]])) . '">Move to end</button>' : '') . '</td></tr>';
 		}
 		return $rHtml . '</tbody></table></div>' . (count($rRows) > self::MAX_ROWS ? '<p class="text-muted small">Showing the first ' . self::MAX_ROWS . ' of ' . count($rRows) . '.</p>' : '');
+	}
+
+	/** The Old IDs view: deleted stream IDs still asked for, and the ones pointed at a stream. */
+	private static function aliases(int $rNow): string {
+		$h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
+		$rStreams = StreamAliases::streams();
+		$rAliases = StreamAliases::rows();
+		$rPointed = array_column($rAliases, 'new_id', 'old_id');
+		$rOrphans = array_values(array_filter(StreamAliases::orphanRequests($rNow), static fn (array $o): bool => !isset($rPointed[$o['stream_id']])));
+		$rLive = array_filter($rStreams, static fn (array $s): bool => in_array($s['type'], [1, 3, 4], true));
+		uasort($rLive, static fn (array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
+		$rHtml = '<p class="text-muted small">A stream deleted and created again gets a new ID, but every playlist and every restream panel that holds the old one keeps asking for it, '
+			. 'and the panel refuses it as NOT_IN_BOUQUET (a deleted ID is in no bouquet). Pointing the old ID at the new stream has the panel\'s nginx turn every request for the old ID '
+			. '(<code>/live/user/pass/OLD.ts</code>, <code>.m3u8</code>, <code>/user/pass/OLD</code>) into one for the new, before anything else reads it. The line, its bouquet and its '
+			. 'connection limit are then checked as for any request: a line that may not open the new stream is still refused. The rules are checked with <code>nginx -t</code> before nginx '
+			. 'reloads (viewers are not cut), and put back by the cron if a panel update empties <code>custom.conf</code>. Next time, change the sources of the stream instead of deleting it: '
+			. 'the ID stays.</p>'
+			. '<datalist id="sa-streams">';
+		foreach ($rLive as $s) {
+			$rHtml .= '<option value="' . $s['id'] . '">' . $h($s['name']) . '</option>';
+		}
+		$rHtml .= '</datalist><h6 class="mt-3">Deleted IDs still asked for <small class="text-muted">(refused as NOT_IN_BOUQUET, last ' . (StreamAliases::WINDOW_SEC / 86400) . ' days)</small></h6>';
+		if ($rOrphans === []) {
+			$rHtml .= '<p class="text-muted">None.</p>';
+		} else {
+			$rHtml .= '<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Old ID</th><th class="text-end">Requests</th><th class="text-end">Lines</th><th>Asked most by</th><th>Last</th><th>Point it at</th></tr></thead><tbody>';
+			foreach ($rOrphans as $o) {
+				$rHtml .= '<tr><td><strong>#' . $o['stream_id'] . '</strong></td><td class="text-end">' . $o['requests'] . '</td><td class="text-end">' . $o['lines'] . '</td>'
+					. '<td class="small">' . $h(implode(', ', $o['names'])) . '</td><td class="small">' . $h(date('Y-m-d H:i', $o['last'])) . '</td>'
+					. '<td><div class="d-flex gap-1"><input type="text" list="sa-streams" class="form-control form-control-sm sa-alias-new" style="width:180px" placeholder="new stream ID" data-old="' . $o['stream_id'] . '">'
+					. '<button type="button" class="btn btn-sm btn-primary sa-alias-add" data-old="' . $o['stream_id'] . '">Point</button></div></td></tr>';
+			}
+			$rHtml .= '</tbody></table></div>';
+		}
+		$rHtml .= '<h6 class="mt-4">Pointed</h6><form class="d-flex flex-wrap gap-2 mb-3 align-items-center" onsubmit="return false"><span class="small text-muted">Another deleted ID:</span>'
+			. '<input type="number" min="1" class="form-control form-control-sm" style="width:120px" placeholder="old ID" id="sa-alias-old">'
+			. '<input type="text" list="sa-streams" class="form-control form-control-sm" style="width:180px" placeholder="new stream ID" id="sa-alias-new">'
+			. '<button type="button" class="btn btn-sm btn-outline-primary" id="sa-alias-manual">Point</button></form>';
+		if ($rAliases === []) {
+			$rHtml .= '<p class="text-muted">None yet.</p>';
+		} else {
+			$rHtml .= '<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Old ID</th><th>Goes to</th><th>Since</th><th>By</th><th></th></tr></thead><tbody>';
+			foreach ($rAliases as $a) {
+				$s = $rStreams[$a['new_id']] ?? null;
+				$rHtml .= '<tr><td><strong>#' . $a['old_id'] . '</strong></td><td>' . ($s !== null ? '<a href="./stream?id=' . $a['new_id'] . '" target="_blank" rel="noopener">#' . $a['new_id'] . ' ' . $h($s['name']) . '</a>'
+					: '<span class="text-danger">#' . $a['new_id'] . ' (deleted: requests are refused again)</span>') . '</td>'
+					. '<td class="small">' . $h(date('Y-m-d H:i', $a['created_at'])) . '</td><td class="small text-muted">' . ($a['user_id'] !== null ? 'user #' . $a['user_id'] : '–') . '</td>'
+					. '<td><button type="button" class="btn btn-sm py-0 btn-outline-secondary sa-alias-remove" data-old="' . $a['old_id'] . '">Remove</button></td></tr>';
+			}
+			$rHtml .= '</tbody></table></div>';
+		}
+		return $rHtml . <<<'JS'
+<script>
+(function () {
+	function send(params, b) {
+		b.disabled = true;
+		jQuery.post('./api?action=source_audit_alias', params, function (r) {
+			if (!r || r.result === false) { alert((r && r.message) || 'Refused.'); b.disabled = false; return; }
+			location.reload();
+		}, 'json').fail(function (x) {
+			var m = x.responseJSON && x.responseJSON.message; alert(m || 'The request failed.'); b.disabled = false;
+		});
+	}
+	document.querySelectorAll('.sa-alias-add').forEach(function (b) {
+		b.addEventListener('click', function () {
+			var i = document.querySelector('.sa-alias-new[data-old="' + b.dataset.old + '"]');
+			if (!i.value) { i.focus(); return; }
+			send({op: 'add', old: b.dataset.old, 'new': i.value}, b);
+		});
+	});
+	var m = document.getElementById('sa-alias-manual');
+	if (m) { m.addEventListener('click', function () {
+		var o = document.getElementById('sa-alias-old').value, n = document.getElementById('sa-alias-new').value;
+		if (o && n) { send({op: 'add', old: o, 'new': n}, m); }
+	}); }
+	document.querySelectorAll('.sa-alias-remove').forEach(function (b) {
+		b.addEventListener('click', function () {
+			if (confirm('Stop pointing #' + b.dataset.old + '? Requests for it are refused again.')) { send({op: 'remove', old: b.dataset.old}, b); }
+		});
+	});
+})();
+</script>
+JS;
 	}
 
 	/** Verdict => [label, badge class, what it means]. */
