@@ -21,11 +21,14 @@ final class SourceAuditPage {
 	/** @param array<string, mixed> $rQuery the page's GET parameters (status, host) */
 	public static function render(array $rQuery, int $rNow): string {
 		$h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
-		$rView = in_array($rQuery['view'] ?? '', ['streams', 'find', 'rank', 'accounts', 'changes'], true) ? (string) $rQuery['view'] : 'sources';
+		$rView = in_array($rQuery['view'] ?? '', ['streams', 'find', 'rank', 'loops', 'accounts', 'changes'], true) ? (string) $rQuery['view'] : 'sources';
+		$rLoopsAll = LoopGuard::all();
+		$rLoopCount = array_sum(array_map(static fn (array $s): int => count(array_filter($s, static fn (array $l): bool => $l['kind'] === 'loop')), $rLoopsAll));
 		$rTabs = '<ul class="nav nav-tabs mb-3"><li class="nav-item"><a class="nav-link' . ($rView === 'sources' ? ' active' : '') . '" href="./source_audit">Sources</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'streams' ? ' active' : '') . '" href="./source_audit?view=streams">Streams</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'find' ? ' active' : '') . '" href="./source_audit?view=find">Find sources</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'rank' ? ' active' : '') . '" href="./source_audit?view=rank">Auto-rank ' . (AutoRank::applying() ? '<span class="badge bg-label-success">safe changes on</span>' : '<span class="badge bg-label-secondary">shadow</span>') . '</a></li>'
+			. '<li class="nav-item"><a class="nav-link' . ($rView === 'loops' ? ' active' : '') . '" href="./source_audit?view=loops">Loops <span class="badge ' . ($rLoopCount > 0 ? 'bg-danger' : 'bg-label-secondary') . '">' . $rLoopCount . '</span></a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'accounts' ? ' active' : '') . '" href="./source_audit?view=accounts">Provider accounts</a></li>'
 			. '<li class="nav-item"><a class="nav-link' . ($rView === 'changes' ? ' active' : '') . '" href="./source_audit?view=changes">Changes &amp; undo</a></li></ul>';
 		if ($rView === 'accounts') {
@@ -33,6 +36,9 @@ final class SourceAuditPage {
 		}
 		if ($rView === 'changes') {
 			return $rTabs . self::changes($rNow) . self::actionScript();
+		}
+		if ($rView === 'loops') {
+			return $rTabs . self::loops($rLoopsAll, $rNow) . self::actionScript();
 		}
 		$rState = SourceHealthRepository::auditState();
 		$rAccounts = SourceHealthRepository::accounts();
@@ -378,6 +384,60 @@ JS;
 		return $rHtml;
 	}
 
+	/**
+	 * The Loops view: sources whose server pulls the stream back from this panel.
+	 *
+	 * @param array<int, array<string, array<string, mixed>>> $rLoops LoopGuard::all()
+	 */
+	private static function loops(array $rLoops, int $rNow): string {
+		$h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
+		$rStreams = array_column(SourceHealthRepository::liveStreams(), null, 'id');
+		$rLive = array_flip(array_map(static fn (string $s): string => md5(trim($s)), SourceHealthRepository::onAirSources()));
+		$rRows = [];
+		foreach ($rLoops as $rStreamID => $rList) {
+			$s = $rStreams[$rStreamID] ?? null;
+			if ($s === null) {
+				continue;
+			}
+			foreach ($rList as $rHash => $l) {
+				foreach ($s['sources'] as $i => $rSource) {
+					if (md5($rSource) === $rHash) {
+						$rRows[] = ['stream' => $s, 'index' => $i, 'source' => $rSource, 'hash' => $rHash, 'on_air' => isset($rLive[$rHash])] + $l;
+					}
+				}
+			}
+		}
+		usort($rRows, static fn (array $a, array $b): int => [$a['kind'] === 'loop' ? 0 : 1, $a['on_air'] ? 0 : 1, $a['index'], $a['stream']['name']]
+			<=> [$b['kind'] === 'loop' ? 0 : 1, $b['on_air'] ? 0 : 1, $b['index'], $b['stream']['name']]);
+		$rLoopRows = array_values(array_filter($rRows, static fn (array $r): bool => $r['kind'] === 'loop'));
+		$rChecked = max([0, ...array_column($rRows, 'checked_at')]);
+		$rHtml = '<p class="text-muted small">A <strong>loop</strong> is a source whose server pulls the same stream from this panel through a restreamer line: when the stream fails over to it, '
+			. 'it plays itself, the same few seconds repeating on both servers until a viewer complains. The host of every source (and every host a probe was redirected to) is resolved every '
+			. (LoopGuard::CHECK_EVERY_SEC / 60) . ' minutes and compared with the addresses restreamer lines pulled from in the last ' . (LoopGuard::WINDOW_SEC / 86400) . ' days. '
+			. 'Auto-rank and auto-probe never put a loop forward, and a loop at the top counts as off. <strong>Its server restreams this panel</strong> marks a source of a provider that '
+			. 'pulls other streams from here: a loop as soon as it pulls this one too. Only exact addresses are compared: a provider that pulls from one server and serves from another is not seen.'
+			. ($rChecked > 0 ? ' Last check: ' . $h(date('Y-m-d H:i', $rChecked)) . '.' : '') . '</p>';
+		if ($rRows === []) {
+			return $rHtml . '<p class="text-muted mb-0">' . ($rChecked > 0 || $rLoops !== [] ? 'No loop found.' : 'Nothing found yet: the first check runs with the next Source Health cron.') . '</p>';
+		}
+		if ($rLoopRows !== []) {
+			$rHtml .= '<div class="alert alert-danger small py-2"><strong>' . count($rLoopRows) . ' loop(s)</strong>, ' . count(array_filter($rLoopRows, static fn (array $r): bool => $r['on_air'])) . ' on air now. '
+				. '<button type="button" class="btn btn-sm py-0 btn-danger sa-act ms-2" data-do="move_end" data-items="' . $h(json_encode(array_map(static fn (array $r): array => [(int) $r['stream']['id'], $r['hash']], $rLoopRows))) . '">Move every loop to the end</button></div>';
+		}
+		$rHtml .= '<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Stream</th><th>Source</th><th>What</th><th>Server</th><th>Restreamer line</th><th></th></tr></thead><tbody>';
+		foreach (array_slice($rRows, 0, self::MAX_ROWS) as $r) {
+			$rLoop = $r['kind'] === 'loop';
+			$rHtml .= '<tr class="' . ($rLoop ? 'table-danger' : '') . '"><td><a href="./stream?id=' . (int) $r['stream']['id'] . '" target="_blank" rel="noopener">' . $h($r['stream']['name']) . '</a>'
+				. ' <a class="small text-muted" href="./source_health?id=' . (int) $r['stream']['id'] . '" target="_blank" rel="noopener" title="Source Health report">&#8599;</a></td>'
+				. '<td><strong>#' . ($r['index'] + 1) . '</strong> <code class="small">' . $h(SourceHealthTab::mask($r['source'])) . '</code>' . ($r['on_air'] ? ' <span class="badge bg-label-success">on air</span>' : '') . '</td>'
+				. '<td><span class="badge ' . ($rLoop ? 'bg-danger' : 'bg-label-warning') . '" title="' . $h(LoopGuard::describe($r)) . '">' . ($rLoop ? 'loop: comes from this panel' : 'its server restreams this panel') . '</span></td>'
+				. '<td class="small">' . $h($r['host']) . '<br><span class="text-muted">' . $h($r['ip']) . '</span></td>'
+				. '<td class="small"><a href="./line?id=' . (int) $r['line_id'] . '" target="_blank" rel="noopener">' . $h($r['line_name']) . '</a></td>'
+				. '<td>' . ($rLoop ? '<button type="button" class="btn btn-sm py-0 btn-outline-danger sa-act" data-do="move_end" data-items="' . $h(json_encode([[(int) $r['stream']['id'], $r['hash']]])) . '">Move to end</button>' : '') . '</td></tr>';
+		}
+		return $rHtml . '</tbody></table></div>' . (count($rRows) > self::MAX_ROWS ? '<p class="text-muted small">Showing the first ' . self::MAX_ROWS . ' of ' . count($rRows) . '.</p>' : '');
+	}
+
 	/** Verdict => [label, badge class, what it means]. */
 	private const RANK_VERDICTS = [
 		'partly'      => ['partly helped', 'bg-label-success', 'the first source never got on air; the proposed one did and passed its probes, but did not hold: the better of two weak sources'],
@@ -562,7 +622,7 @@ JS;
 		$rShown = array_slice($rShown, 0, self::MAX_ROWS);
 
 		$rProviders = SourceFinder::providers();
-		$rFound = SourceFinder::candidates($rShown, SourceFinder::channels(array_map(static fn (array $s): string => ProviderImport::normalizeName($s['name']), $rShown), $rProviders), $rProviders, $rState, $rAccounts, $rHostHealth, $rNow);
+		$rFound = SourceFinder::candidates($rShown, SourceFinder::channels(array_map(static fn (array $s): string => ProviderImport::normalizeName($s['name']), $rShown), $rProviders), $rProviders, $rState, $rAccounts, $rHostHealth, $rNow, LoopGuard::checker($rNow));
 		$rLink = static fn (string $rLevel): string => './source_audit?view=find&level=' . rawurlencode($rLevel) . ($rSearch !== '' ? '&q=' . rawurlencode($rSearch) : '');
 
 		$rHtml = '<p class="text-muted small">Channels of your <a href="./providers">Stream Providers</a> named like the stream: the same name once case, HD/FHD/4K, a country prefix (AL:, |AL|) and punctuation are taken off, never a near name. '
@@ -613,7 +673,8 @@ JS;
 					. ($c['max'] !== null ? ' · <span class="' . ($rFull ? 'text-danger' : 'text-muted') . '" title="connections in use / allowed on the account">' . $c['active'] . '/' . $c['max'] . ($rFull ? ' full' : '') . '</span>' : '')
 					. ($c['health'] !== null ? ' · <span class="text-muted" title="share of this provider\'s checked sources that work">' . (int) round($c['health'] * 100) . '% of its sources work</span>' : '')
 					. ($c['note'] !== '' ? ' · <span class="text-success">' . $h($c['note']) . '</span>' : '')
-					. ($c['same'] !== '' ? '<br><span class="badge bg-label-warning" title="' . $h($c['same']) . '">not a real backup</span> <small class="text-warning">' . $h($c['same']) . '</small>' : '') . '</label></div>';
+					. ($c['same'] !== '' ? '<br><span class="badge bg-label-warning" title="' . $h($c['same']) . '">not a real backup</span> <small class="text-warning">' . $h($c['same']) . '</small>' : '')
+					. (!empty($c['feeds']) ? '<br><span class="badge bg-label-warning" title="this provider\'s server pulls other streams from this panel through a restreamer line: a loop as soon as it pulls this one">its server restreams this panel</span>' : '') . '</label></div>';
 			}
 			$rHtml .= '<tr class="' . $rRowClass . '"><td><a href="./stream?id=' . $s['id'] . '" target="_blank" rel="noopener">' . $h($s['name']) . '</a></td>'
 				. '<td><span class="badge ' . $rBadge . '">' . $h($rLabel) . '</span></td><td style="white-space:nowrap">' . $rStrip . '</td><td>' . $rCands . '</td></tr>';

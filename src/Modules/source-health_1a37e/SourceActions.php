@@ -96,11 +96,11 @@ final class SourceActions {
 				$rSeen[$rHash] = true;
 				$rAudit = $rState[$rHash] ?? null;
 				$rWhy = match (true) {
-					isset($rLive[$rSource])                                                                   => 'on air',
+					isset($rLive[$rSource]) && ($rAudit['status'] ?? '') !== 'loop'                          => 'on air',
 					$rAudit === null                                                                          => 'not checked yet',
 					$rAction === 'delete' && $rAudit['status'] !== 'dead'                                      => 'not dead (' . $rAudit['status'] . '): only a dead source can be deleted',
 					$rAction === 'delete' && $rNow - (int) $rAudit['checked_at'] > self::FRESH_SEC            => 'its last check is over 24 h old: recheck it first',
-					$rAction === 'move_end' && !in_array($rAudit['status'], ['dead', 'down'], true)            => 'it is ' . $rAudit['status'] . ', not off',
+					$rAction === 'move_end' && !in_array($rAudit['status'], ['dead', 'down', 'loop'], true)    => 'it is ' . $rAudit['status'] . ', not off',
 					default                                                                                   => null,
 				};
 				if ($rWhy !== null) {
@@ -171,6 +171,10 @@ final class SourceActions {
 	 */
 	public static function apply(string $rAction, array $rItems, string $rHost, int $rUserID, int $rNow): array {
 		$rState = SourceHealthRepository::auditState();
+		// A loop may be moved to the end like a source that is off.
+		foreach (LoopGuard::all() as $rLoops) {
+			$rState = LoopGuard::mark($rState, $rLoops);
+		}
 		[$rStreams, $rWanted] = self::select($rAction, $rItems, $rHost, $rState);
 		$rPlan = self::plan($rAction, $rStreams, $rWanted, $rState, SourceHealthRepository::onAirSources(), $rNow);
 		$rBatch = bin2hex(random_bytes(8));

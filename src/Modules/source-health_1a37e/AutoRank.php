@@ -66,6 +66,7 @@ final class AutoRank {
 	public static function run(int $rNow): array {
 		$rStarted = microtime(true);
 		$rAudit = SourceHealthRepository::auditState();
+		$rLoops = LoopGuard::all();
 		$rStates = [];
 		foreach (self::db()->fetchAll('SELECT * FROM `source_health_rank_state`') ?: [] as $r) {
 			$rStates[(int) $r['stream_id']] = $r;
@@ -83,7 +84,7 @@ final class AutoRank {
 			}
 			$rSources = array_values(array_filter($rStream['sources'], static fn (string $x): bool => $x !== ''));
 			$rRows = self::rows($rStream['id'], $rSources, $rNow - SourceHealthTab::window(), $rNow);
-			$rResult = self::decide($rRows, $rAudit, $rStates[$rStream['id']] ?? null, $rNow);
+			$rResult = self::decide($rRows, LoopGuard::mark($rAudit, $rLoops[$rStream['id']] ?? []), $rStates[$rStream['id']] ?? null, $rNow);
 			self::saveState($rStream['id'], $rResult['state'], $rNow);
 			if ($rResult['decision'] !== null) {
 				$rID = self::record($rStream['id'], $rResult['decision'], $rNow);
@@ -172,6 +173,7 @@ final class AutoRank {
 			in_array($rRow['confidence'], ['none', 'low'], true)      => 'too little data',
 			(int) $rRow['score'] < self::MIN_SCORE                   => 'score under ' . self::MIN_SCORE,
 			(int) $rRow['uptime_sec'] < self::MIN_ON_AIR_SEC && (int) ($rRow['probe_ok'] ?? 0) < self::MIN_PROBES_OK => 'not an hour on air nor ' . self::MIN_PROBES_OK . ' good probes',
+			$rStatus === 'loop'                                      => 'a loop: its server pulls this stream from the panel',
 			in_array($rStatus, ['dead', 'down'], true)               => 'Source Audit found it ' . $rStatus,
 			default                                                  => null,
 		};
@@ -246,7 +248,7 @@ final class AutoRank {
 		$rBucket = static function (array $r) use ($rAudit, $rGroup): int {
 			$rProfile = (string) ($r['profile'] ?? '');
 			return match (true) {
-				in_array((string) ($rAudit[md5(trim((string) $r['source']))]['status'] ?? ''), ['dead', 'down'], true) => 3,
+				in_array((string) ($rAudit[md5(trim((string) $r['source']))]['status'] ?? ''), ['dead', 'down', 'loop'], true) => 3,
 				$rGroup !== '' && $rProfile === $rGroup => 0,
 				$rProfile === '' => 1,
 				default => 2,
@@ -307,7 +309,10 @@ final class AutoRank {
 		}
 		// A source on air now is working, whatever Source Audit found earlier:
 		// its dead or down is stale, and nothing safe may be built on it.
-		$rOff = static fn (array $r): bool => empty($r['running']) && in_array((string) ($rAudit[md5(trim((string) $r['source']))]['status'] ?? ''), ['dead', 'down'], true);
+		// A loop is off on air too: on air, the stream is playing itself.
+		$rStatusOf = static fn (array $r): string => (string) ($rAudit[md5(trim((string) $r['source']))]['status'] ?? '');
+		$rOff = static fn (array $r): bool => $rStatusOf($r) === 'loop' || (empty($r['running']) && in_array($rStatusOf($r), ['dead', 'down'], true));
+		$rSay = static fn (array $r): string => $rStatusOf($r) === 'loop' ? 'a loop' : $rStatusOf($r);
 		$rFirst = $rRows[0];
 		$rFirstValue = SourceHealthCalculator::rankValue($rFirst);
 		$rMain = self::mainProfile($rRows);
@@ -316,12 +321,13 @@ final class AutoRank {
 
 		$rKind = null;
 		$rBest = self::best(array_slice($rRows, 1), $rAudit, $rMain);
-		if ($rBest !== null && SourceHealthCalculator::rankValue($rBest) > $rFirstValue) {
+		// A loop's own score measures this panel, not a provider: any eligible source beats it.
+		if ($rBest !== null && ($rStatusOf($rFirst) === 'loop' || SourceHealthCalculator::rankValue($rBest) > $rFirstValue)) {
 			// Never a worse source first, even in place of one that is off now.
 			$rBestValue = SourceHealthCalculator::rankValue($rBest);
 			if ($rOff($rFirst)) {
 				$rKind = 'first';
-				$rReason = 'the first source is ' . $rAudit[md5(trim((string) $rFirst['source']))]['status'] . ' by Source Audit';
+				$rReason = 'the first source is ' . $rSay($rFirst) . ' by Source Audit';
 			} elseif ($rBestValue - $rFirstValue >= self::MARGIN) {
 				$rKind = 'first';
 				$rReason = 'ranks ' . (int) round($rBestValue) . ' against ' . ($rFirstValue < 0 ? 'nothing measured' : (int) round($rFirstValue)) . ' for the first';
@@ -340,7 +346,7 @@ final class AutoRank {
 				// unmeasured one there swaps one unknown for another.
 				if ($rOff($rNow1) && self::ineligible($rNew1, $rAudit) === null) {
 					$rKind = 'order';
-					$rReason = 'the next in line, #' . ($rNow1['index'] + 1) . ', is ' . $rAudit[md5(trim((string) $rNow1['source']))]['status'] . ' by Source Audit';
+					$rReason = 'the next in line, #' . ($rNow1['index'] + 1) . ', is ' . $rSay($rNow1) . ' by Source Audit';
 				} elseif ($rGroup !== '' && ($rNow1['profile'] ?? '') !== '' && $rNow1['profile'] !== $rGroup && ($rNew1['profile'] ?? '') === $rGroup
 					&& SourceHealthCalculator::rankValue($rNew1) >= SourceHealthCalculator::rankValue($rNow1) - self::PROFILE_SLACK) {
 					$rKind = 'order';

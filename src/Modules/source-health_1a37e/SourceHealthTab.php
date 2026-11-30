@@ -52,6 +52,11 @@ final class SourceHealthTab {
 
 		$rFind = '<a href="./source_audit?view=find&amp;level=all&amp;q=' . rawurlencode(SourceHealthRepository::raw((string) ($rStream['stream_display_name'] ?? ''))) . '" target="_blank" rel="noopener">Find other sources for this stream ↗</a>';
 		$rOpen = self::autoRankNote((int) $rStream['id'], $rSources) . '<p class="mb-2">' . ($rFullPage ? '' : '<a href="./source_health?id=' . (int) $rStream['id'] . '" target="_blank" rel="noopener">Open this report as a full page ↗</a> · ') . $rFind . '</p>';
+		$rLoops = LoopGuard::all()[$rStreamID] ?? [];
+		foreach ($rRows as &$rLoopRow) {
+			$rLoopRow['loop'] = $rLoops[md5(trim((string) $rLoopRow['source']))] ?? null;
+		}
+		unset($rLoopRow);
 		return $rOpen . self::probeSwitch((int) $rStream['id'], $rProbing) . self::table($rRows, $rRecent, $rProfiles, $rFrom, $rNow, $rAccounts, $rAccountInfo) . self::timeline($rRows, $rFrom, $rNow) . self::runSection($rRows) . self::errorSection($rRows, $rErrors);
 	}
 
@@ -326,7 +331,9 @@ final class SourceHealthTab {
 			$rHtml .= '<tr>'
 				. '<td>' . ((int) $rRow['index'] + 1) . ($rRow['running'] ? '<br><span class="badge bg-label-success" title="On air now">live</span>' : '') . '</td>'
 				. '<td><code title="' . $h(self::mask($rRow['source'])) . '">' . $h(self::mask($rRow['source'])) . '</code><br><small class="text-muted">' . $rProfileText . '</small>'
-					. self::accountNote($rRow, $rAccounts, $rAccountInfo) . '</td>'
+					. self::accountNote($rRow, $rAccounts, $rAccountInfo)
+					. (($rRow['loop'] ?? null) !== null ? '<br><span class="badge ' . ($rRow['loop']['kind'] === 'loop' ? 'bg-danger' : 'bg-label-warning') . ' text-wrap" title="' . $h(LoopGuard::describe($rRow['loop'])) . '">'
+						. ($rRow['loop']['kind'] === 'loop' ? 'loop: comes from this panel' : 'its server restreams this panel') . '</span>' : '') . '</td>'
 				. '<td class="text-center">' . self::scoreBadge($rRow['score'], (string) $rRow['confidence']) . '</td>'
 				. '<td class="text-center">' . self::recent($rRecent[$rRow['index']] ?? null) . '</td>'
 				. '<td class="text-center">' . self::probes($rRow['probe'] ?? null) . '</td>'

@@ -43,6 +43,8 @@ class SourceHealthCronJob implements CommandInterface {
 		// Source Audit: a light check of every source of every live stream, a few at a time.
 		SourceAudit::run(time());
 		SourceActions::prune(time());
+		// Loops: sources whose server pulls the same stream from this panel (resolved every 15 min).
+		LoopGuard::run(time());
 		// Auto-rank in shadow mode: a few probes of its own (proposed sources, backups with no
 		// profile yet), then which source it would put first and in what order. Changes nothing.
 		AutoProbe::run(time(), (string) FfmpegPaths::probe(), (string) FfmpegPaths::cpu());

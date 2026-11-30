@@ -101,7 +101,7 @@ final class SourceFinder {
 	 * @param array<string, float> $rHostHealth host => share of its checked sources that work
 	 * @return array<int, list<array{provider:int, provider_name:string, channel:int, name:string, url:string, max:?int, active:int, spare:?int, health:?float, note:string, same:string}>>
 	 */
-	public static function candidates(array $rStreams, array $rChannels, array $rProviders, array $rAudit, array $rAccounts, array $rHostHealth, int $rNow): array {
+	public static function candidates(array $rStreams, array $rChannels, array $rProviders, array $rAudit, array $rAccounts, array $rHostHealth, int $rNow, ?callable $rLoop = null): array {
 		$rOut = [];
 		foreach ($rStreams as $rStream) {
 			$rFound = $rChannels[ProviderImport::normalizeName($rStream['name'])] ?? [];
@@ -128,6 +128,11 @@ final class SourceFinder {
 				if (isset($rHave[$rId]) || isset($rList[$rId])) {
 					continue;
 				}
+				// A provider whose server pulls this stream from the panel would send it back: never offered.
+				$rLoopKind = $rLoop !== null ? $rLoop((int) $rStream['id'], (string) parse_url($rUrl, PHP_URL_HOST)) : '';
+				if ($rLoopKind === 'loop') {
+					continue;
+				}
 				$rKey = SourceProber::accountKey($rUrl);
 				$rAcct = $rKey !== null ? ($rAccounts[md5($rKey)] ?? null) : null;
 				if (ProviderAccount::deadReason($rAcct, $rNow) !== null || ($p['exp'] !== null && $p['exp'] < $rNow) || (($rAudit[md5($rUrl)]['status'] ?? '') === 'dead')) {
@@ -143,14 +148,15 @@ final class SourceFinder {
 					'note' => (($rAudit[md5($rUrl)]['status'] ?? '') === 'ok') ? 'checked ok' : '',
 					'same' => self::sameAs($rLogins[(string) self::login($rUrl)] ?? [], (string) $rKey),
 					'login' => (string) self::login($rUrl),
+					'feeds' => $rLoopKind === 'feeds',
 				];
 			}
 			if ($rList === []) {
 				continue;
 			}
 			$rList = array_values($rList);
-			usort($rList, static fn (array $a, array $b): int => [$a['same'] !== '' ? 1 : 0, ($a['spare'] ?? 1) <= 0 ? 1 : 0, -($a['health'] ?? 0.5), -($a['spare'] ?? 0)]
-				<=> [$b['same'] !== '' ? 1 : 0, ($b['spare'] ?? 1) <= 0 ? 1 : 0, -($b['health'] ?? 0.5), -($b['spare'] ?? 0)]);
+			usort($rList, static fn (array $a, array $b): int => [$a['same'] !== '' || $a['feeds'] ? 1 : 0, ($a['spare'] ?? 1) <= 0 ? 1 : 0, -($a['health'] ?? 0.5), -($a['spare'] ?? 0)]
+				<=> [$b['same'] !== '' || $b['feeds'] ? 1 : 0, ($b['spare'] ?? 1) <= 0 ? 1 : 0, -($b['health'] ?? 0.5), -($b['spare'] ?? 0)]);
 			$rKept = [];
 			$rSeen = [];
 			foreach ($rList as $c) {

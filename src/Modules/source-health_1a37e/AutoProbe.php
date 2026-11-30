@@ -40,7 +40,7 @@ final class AutoProbe {
 		if (!self::ENABLED) {
 			return 0;
 		}
-		$rDue = self::plan(self::candidates($rNow), SourceHealthRepository::onAirSources(), SourceHealthRepository::accounts(), SourceHealthRepository::auditState(), $rNow);
+		$rDue = self::plan(self::candidates($rNow), SourceHealthRepository::onAirSources(), SourceHealthRepository::accounts(), SourceHealthRepository::auditState(), $rNow, self::PER_RUN, LoopGuard::all());
 		$rStarted = time();
 		$rDone = 0;
 		foreach ($rDue as $rItem) {
@@ -64,7 +64,7 @@ final class AutoProbe {
 	 * @param array<string, array<string, mixed>> $rAudit Source Audit state by md5(source)
 	 * @return list<array{stream_id:int, source:string, why:string}>
 	 */
-	public static function plan(array $rCandidates, array $rOnAir, array $rAccounts, array $rAudit, int $rNow, int $rMax = self::PER_RUN): array {
+	public static function plan(array $rCandidates, array $rOnAir, array $rAccounts, array $rAudit, int $rNow, int $rMax = self::PER_RUN, array $rLoops = []): array {
 		$rLive = array_flip(array_map('trim', $rOnAir));
 		$rBusy = SourceAudit::busyAccounts($rOnAir);
 		$rBusyLogins = [];
@@ -83,6 +83,7 @@ final class AutoProbe {
 			if (count($rOut) >= $rMax || $rNow - $c['last'] < $c['every'] || isset($rLive[$rSource]) || isset($rTaken[$rKey])
 				|| !in_array(strtolower((string) parse_url($rSource, PHP_URL_SCHEME)), SourceProber::SCHEMES, true)
 				|| in_array((string) ($rAudit[md5($rSource)]['status'] ?? ''), ['dead', 'down'], true)
+				|| ($rLoops[$c['stream_id']][md5($rSource)]['kind'] ?? '') === 'loop'   // probing a loop measures the panel itself
 				|| (isset($rBusy[$rKey]) && !ProviderAccount::admits($rAccounts[md5($rKey)] ?? null, $rNow))
 				|| (!isset($rBusy[$rKey]) && isset($rBusyLogins[(string) SourceFinder::login($rSource)]))) {   // the same login on air through another domain
 				continue;
