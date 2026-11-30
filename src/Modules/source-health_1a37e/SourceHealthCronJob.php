@@ -47,6 +47,7 @@ class SourceHealthCronJob implements CommandInterface {
 		LoopGuard::run(time());
 		// Old stream IDs: put the nginx include back if a panel update emptied custom.conf.
 		StreamAliases::heal();
+		SourceSnapshot::prune(time());
 		// Auto-rank in shadow mode: a few probes of its own (proposed sources, backups with no
 		// profile yet), then which source it would put first and in what order. Changes nothing.
 		AutoProbe::run(time(), (string) FfmpegPaths::probe(), (string) FfmpegPaths::cpu());

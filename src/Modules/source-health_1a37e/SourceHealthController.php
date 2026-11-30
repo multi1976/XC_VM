@@ -7,6 +7,7 @@ use XcVm\Core\Http\RequestManager;
 use XcVm\Core\Util\AdminHelpers;
 use XcVm\Core\Util\LayoutRenderer;
 use XcVm\Public\Controllers\Admin\Ajax\BaseAjaxController;
+use XcVm\Streaming\Codec\FfmpegPaths;
 
 /**
  * The Source Health full page (`source_health?id=N`) and
@@ -164,6 +165,56 @@ class SourceHealthController extends BaseAjaxController {
 			? StreamAliases::add($rOld, (int) RequestManager::get('new', 0), (int) ($GLOBALS['rUserInfo']['id'] ?? 0) ?: null, time())
 			: StreamAliases::remove($rOld);
 		$r['ok'] ? $this->ok($r) : $this->fail(['message' => $r['error']]);
+	}
+
+	/**
+	 * `api?action=source_audit_snapshot` — one picture: of a source of a stream
+	 * (stream + hash), of a provider channel offered by Find sources (stream +
+	 * item [stream, provider, channel]), or of the stream itself (stream + live=1).
+	 * The URL is built here, never taken from the request.
+	 */
+	public function snapshot(): never {
+		$this->requireXhr();
+		$this->gateAny([['adv', 'streams']]);
+		$rStreamID = (int) RequestManager::get('stream', 0);
+		if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || $rStreamID <= 0) {
+			$this->fail();
+		}
+		$rNow = time();
+		$rFfmpeg = (string) FfmpegPaths::cpu();
+		if ((string) RequestManager::get('live', '') === '1') {
+			$r = SourceSnapshot::live($rStreamID, $rFfmpeg, $rNow);
+		} else {
+			$rItem = json_decode((string) RequestManager::get('item', ''), true);
+			$rHash = (string) RequestManager::get('hash', '');
+			$rUrl = is_array($rItem) && count($rItem) === 3 && (int) $rItem[0] === $rStreamID
+				? SourceSnapshot::channelOf((int) $rItem[1], (int) $rItem[2])
+				: (preg_match('/^[0-9a-f]{32}$/', $rHash) === 1 ? SourceSnapshot::sourceOf($rStreamID, $rHash) : null);
+			if ($rUrl === null) {
+				$this->fail(['message' => 'No such source.']);
+			}
+			$r = SourceSnapshot::take($rUrl, $rStreamID, $rFfmpeg, $rNow);
+		}
+		$this->ok(['ok' => $r['ok'], 'why' => $r['why'], 'at' => $r['at'] > 0 ? date('H:i:s', $r['at']) : '',
+			'src' => $r['ok'] ? './source_health_snap?key=' . $r['key'] . '&t=' . $r['at'] : '']);
+	}
+
+	/** `source_health_snap?key=` — a picture taken in the last day, to users who may see streams. */
+	public function snapshotImage(): never {
+		if (!Authorization::check('adv', 'streams')) {
+			http_response_code(403);
+			exit;
+		}
+		$rFile = SourceSnapshot::file((string) RequestManager::get('key', ''), time());
+		if ($rFile === null) {
+			http_response_code(404);
+			exit;
+		}
+		header('Content-Type: image/jpeg');
+		header('Cache-Control: private, max-age=86400');
+		header('X-Content-Type-Options: nosniff');
+		readfile($rFile);
+		exit;
 	}
 
 	/** `api?action=source_audit_undo` — put a batch of changes back. */

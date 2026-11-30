@@ -739,6 +739,7 @@ JS;
 		$rHtml .= '<div class="d-flex flex-wrap gap-2 align-items-center mb-2">'
 			. '<button type="button" class="btn btn-sm btn-outline-primary" id="sa-find-best">Pick the best one for each</button>'
 			. '<button type="button" class="btn btn-sm btn-primary" id="sa-find-add" disabled>Add selected</button>'
+			. '<button type="button" class="btn btn-sm btn-outline-secondary sa-snap-all" title="A picture of every channel offered on this page and of each stream on air, ' . SourceSnapshot::SLOTS . ' at a time: to see that each one carries the channel it is named after">&#128247; Pictures of all shown</button>'
 			. '<small class="text-muted">At most ' . SourceActions::ADD_PER_STREAM . ' per stream at a time.</small></div>';
 		$rHtml .= '<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>Stream</th><th>State</th><th>Sources now</th><th>Channels found</th></tr></thead><tbody>';
 		foreach ($rShown as $s) {
@@ -761,12 +762,15 @@ JS;
 					. ($c['health'] !== null ? ' · <span class="text-muted" title="share of this provider\'s checked sources that work">' . (int) round($c['health'] * 100) . '% of its sources work</span>' : '')
 					. ($c['note'] !== '' ? ' · <span class="text-success">' . $h($c['note']) . '</span>' : '')
 					. ($c['same'] !== '' ? '<br><span class="badge bg-label-warning" title="' . $h($c['same']) . '">not a real backup</span> <small class="text-warning">' . $h($c['same']) . '</small>' : '')
-					. (!empty($c['feeds']) ? '<br><span class="badge bg-label-warning" title="this provider\'s server pulls other streams from this panel through a restreamer line: a loop as soon as it pulls this one">its server restreams this panel</span>' : '') . '</label></div>';
+					. (!empty($c['feeds']) ? '<br><span class="badge bg-label-warning" title="this provider\'s server pulls other streams from this panel through a restreamer line: a loop as soon as it pulls this one">its server restreams this panel</span>' : '') . '</label>'
+					. ' <button type="button" class="btn btn-sm py-0 px-1 btn-outline-secondary sa-snap" data-stream="' . $s['id'] . '" data-item="' . $h(json_encode([$s['id'], $c['provider'], $c['channel']])) . '" title="A picture of this channel: does it carry what it is named after?">&#128247;</button>'
+					. '<div class="sa-snap-out"></div></div>';
 			}
-			$rHtml .= '<tr class="' . $rRowClass . '"><td><a href="./stream?id=' . $s['id'] . '" target="_blank" rel="noopener">' . $h($s['name']) . '</a></td>'
+			$rHtml .= '<tr class="' . $rRowClass . '"><td><a href="./stream?id=' . $s['id'] . '" target="_blank" rel="noopener">' . $h($s['name']) . '</a>'
+				. '<div class="mt-1"><button type="button" class="btn btn-sm py-0 px-1 btn-outline-secondary sa-snap" data-stream="' . $s['id'] . '" data-live="1" title="A picture of the stream as it plays now, from its own segments on this server (no provider connection), to compare">&#128247; on air</button><div class="sa-snap-out"></div></div></td>'
 				. '<td><span class="badge ' . $rBadge . '">' . $h($rLabel) . '</span></td><td style="white-space:nowrap">' . $rStrip . '</td><td>' . $rCands . '</td></tr>';
 		}
-		return $rHtml . '</tbody></table></div>' . self::findScript();
+		return $rHtml . '</tbody></table></div>' . self::findScript() . SourceSnapshot::script();
 	}
 
 	/** Pick, confirm, add through `api?action=source_audit_add`, then reload. */

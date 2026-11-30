@@ -55,9 +55,10 @@ final class SourceHealthTab {
 		$rLoops = LoopGuard::all()[$rStreamID] ?? [];
 		foreach ($rRows as &$rLoopRow) {
 			$rLoopRow['loop'] = $rLoops[md5(trim((string) $rLoopRow['source']))] ?? null;
+			$rLoopRow['stream_id'] = $rStreamID;
 		}
 		unset($rLoopRow);
-		return $rOpen . self::probeSwitch((int) $rStream['id'], $rProbing) . self::table($rRows, $rRecent, $rProfiles, $rFrom, $rNow, $rAccounts, $rAccountInfo) . self::timeline($rRows, $rFrom, $rNow) . self::runSection($rRows) . self::errorSection($rRows, $rErrors);
+		return $rOpen . self::probeSwitch((int) $rStream['id'], $rProbing) . self::table($rRows, $rRecent, $rProfiles, $rFrom, $rNow, $rAccounts, $rAccountInfo) . self::timeline($rRows, $rFrom, $rNow) . self::runSection($rRows) . self::errorSection($rRows, $rErrors) . SourceSnapshot::script();
 	}
 
 	/**
@@ -332,6 +333,8 @@ final class SourceHealthTab {
 				. '<td>' . ((int) $rRow['index'] + 1) . ($rRow['running'] ? '<br><span class="badge bg-label-success" title="On air now">live</span>' : '') . '</td>'
 				. '<td><code title="' . $h(self::mask($rRow['source'])) . '">' . $h(self::mask($rRow['source'])) . '</code><br><small class="text-muted">' . $rProfileText . '</small>'
 					. self::accountNote($rRow, $rAccounts, $rAccountInfo)
+					. ' <button type="button" class="btn btn-sm py-0 px-1 btn-outline-secondary sa-snap" data-stream="' . (int) ($rRow['stream_id'] ?? 0) . '"'
+						. ($rRow['running'] ? ' data-live="1" title="A picture of the stream as it plays now, from its own segments on this server"' : ' data-hash="' . md5(trim((string) $rRow['source'])) . '" title="A picture of this source: does it carry this channel?"') . '>&#128247;</button><div class="sa-snap-out"></div>'
 					. (($rRow['loop'] ?? null) !== null ? '<br><span class="badge ' . ($rRow['loop']['kind'] === 'loop' ? 'bg-danger' : 'bg-label-warning') . ' text-wrap" title="' . $h(LoopGuard::describe($rRow['loop'])) . '">'
 						. ($rRow['loop']['kind'] === 'loop' ? 'loop: comes from this panel' : 'its server restreams this panel') . '</span>' : '') . '</td>'
 				. '<td class="text-center">' . self::scoreBadge($rRow['score'], (string) $rRow['confidence']) . '</td>'
