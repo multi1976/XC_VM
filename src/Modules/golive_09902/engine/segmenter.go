@@ -25,6 +25,7 @@ type segmenter struct {
 	audioOnly bool
 	forced    int  // cuts made without a keyframe
 	disc      bool // the next segment follows a lost source
+	frozen    bool // timestamps stopped advancing
 
 	// totals for progress
 	outDur   float64
@@ -67,9 +68,19 @@ func (s *segmenter) push(p []byte) error {
 	}
 	if s.started {
 		s.buf = append(s.buf, p...)
+		if len(s.buf) >= maxSegBytes { // last line of defence: never hold more than this
+			s.logf("segment reached %d MB without a cut: published", maxSegBytes>>20)
+			if err := s.cut(s.now().Sub(s.startWall).Seconds()); err != nil {
+				return err
+			}
+			s.started = false // reopen at the next keyframe
+		}
 	}
 	return nil
 }
+
+// maxSegBytes bounds one segment in memory (~40 s at 6 Mb/s).
+const maxSegBytes = 32 << 20
 
 // frame is called at the start of every PES of the clock PID, before its packet is added.
 func (s *segmenter) frame(pts int64, key bool) error {
@@ -124,12 +135,28 @@ func (s *segmenter) frame(pts int64, key bool) error {
 }
 
 func (s *segmenter) duration(pts int64) float64 {
+	wall := s.now().Sub(s.startWall).Seconds()
 	if pts >= 0 && s.startPTS >= 0 {
 		if d := ptsDelta(s.startPTS, pts); d >= 0 {
-			return float64(d) / 90000
+			media := float64(d) / 90000
+			// Timestamps a whole segment behind the clock are not advancing (a
+			// provider sending frozen PTS): time the segment by the clock, or it
+			// would never be cut. A burst (media ahead of the clock) is fine.
+			if wall-media > s.segTime {
+				if !s.frozen {
+					s.frozen = true
+					s.logf("source timestamps not advancing: segments timed by the clock")
+				}
+				return wall
+			}
+			if s.frozen {
+				s.frozen = false
+				s.logf("source timestamps advancing again")
+			}
+			return media
 		}
 	}
-	return s.now().Sub(s.startWall).Seconds()
+	return wall
 }
 
 func (s *segmenter) open(pts int64) {

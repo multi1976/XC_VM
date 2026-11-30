@@ -19,7 +19,7 @@ Core keeps a channel on ffmpeg (and logs `source #N skipped: …`) when it uses
 transcoding, a logo, a custom ffmpeg command, a track map, RTMP output, an
 external push or a delay. The stream list shows the producer as **module**.
 
-## What the engine does (0.3.0)
+## What the engine does (0.3.1)
 
 - One HTTP(S) GET of an MPEG-TS source, with the stream's user agent, proxy,
   cookie and headers. The source URL and those options are passed in a 0600
@@ -45,6 +45,10 @@ external push or a delay. The stream list shows the producer as **module**.
 - A connection counts only once its first bytes are MPEG-TS: a provider that
   refuses with HTTP 200 and an HTML page (connection limit, expired line) is a
   failure, retried like a drop, and its message is logged.
+- Segments are timed by the clock when the source's timestamps stop
+  advancing (seen during a provider's maintenance): before 0.3.1 such a
+  source was buffered without a cut until core's stall check restarted the
+  channel. One segment never holds more than 32 MB.
 - `available()` tries twice, a second apart, so a provider refusing for a
   moment right after a drop is not a failed start.
 

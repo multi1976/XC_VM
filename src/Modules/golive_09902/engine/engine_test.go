@@ -407,3 +407,43 @@ func TestHTMLAnswerIsNotASource(t *testing.T) {
 		t.Fatal("no playlist may be written from an HTML answer")
 	}
 }
+
+// A provider that keeps sending but with frozen timestamps (seen around its
+// maintenance): segments must still be cut by the clock, never buffered forever.
+func TestFrozenTimestampsStillCutByClock(t *testing.T) {
+	ts := sampleTS(t)
+	var st tsState
+	for i := 0; i+pktSize <= len(ts); i += pktSize {
+		p := ts[i : i+pktSize]
+		st.observe(p)
+		if st.videoPID != 0 && pid(p) == st.videoPID && pusi(p) {
+			pl := payload(p)
+			if len(pl) >= 14 && pl[7]&0x80 != 0 {
+				copy(pl[9:14], []byte{0x21, 0x00, 0x01, 0x00, 0x01}) // PTS frozen at 0
+			}
+		}
+	}
+	clock := time.Unix(0, 0)
+	c := &capture{}
+	s := newSegmenter(4, func(d []byte, dur float64, _ bool) error {
+		c.segs = append(c.segs, d)
+		c.durs = append(c.durs, dur)
+		return nil
+	})
+	s.now = func() time.Time { return clock }
+	for i := 0; i+pktSize <= len(ts); i += pktSize {
+		p := ts[i : i+pktSize]
+		if pid(p) == st.videoPID && pusi(p) {
+			clock = clock.Add(40 * time.Millisecond) // 25 fps in real time
+		}
+		_ = s.push(p)
+	}
+	if len(c.segs) < 3 {
+		t.Fatalf("frozen PTS: %d segments from 20 s, buffer kept growing (%d bytes)", len(c.segs), len(s.buf))
+	}
+	for i, d := range c.durs {
+		if d <= 0 || d > 14.5 {
+			t.Errorf("segment %d: EXTINF %.2f s", i, d)
+		}
+	}
+}

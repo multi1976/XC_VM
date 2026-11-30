@@ -3,7 +3,7 @@
     "title": "Go Live Engine",
     "hash_id": "09902c6d2b8bd56cb4a54a683d8a0d38",
     "description": "Runs copy-only live channels through a small Go engine instead of ffmpeg: sources written as golive://host/path (http) or golives://host/path (https). No transcoding, logos or filters; core keeps those channels on ffmpeg.",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "requires_core": ">=2.7.4",
     "environment": "main",
     "priority": 0,
