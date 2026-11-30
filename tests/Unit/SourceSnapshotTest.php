@@ -62,14 +62,14 @@ final class SourceSnapshotTest extends TestCase {
 			$rNow = time();
 			$rDb->query("INSERT INTO `streams` (`id`, `type`, `stream_display_name`, `stream_source`) VALUES (1, 1, 'Klan HD', ?)", json_encode([self::A, self::B]));
 
-			// A backup: one frame, 320 px wide, under the stream's own fetch options.
+			// A backup: one frame, 960 px wide (shown small, enlarged on a click), under the stream's own fetch options.
 			$r = SourceSnapshot::take(self::B, 1, 'ffmpeg', $rNow);
 			$this->assertTrue($r['ok']);
 			$this->assertSame(md5(self::B), $r['key']);
 			$this->assertNotNull(SourceSnapshot::file($r['key'], $rNow));
 			$rArgv = implode(' ', $this->rCalls[0]);
 			$this->assertStringContainsString('-frames:v 1', $rArgv);
-			$this->assertStringContainsString('scale=320:-2', $rArgv);
+			$this->assertStringContainsString('scale=960:-2', $rArgv);
 			$this->assertSame(self::B, SourceSnapshot::sourceOf(1, md5(self::B)));
 			$this->assertNull(SourceSnapshot::sourceOf(1, md5('http://elsewhere/x')));   // only the stream's own sources
 
@@ -121,6 +121,7 @@ final class SourceSnapshotTest extends TestCase {
 			$rTab = SourceHealthTab::render(['id' => 1, 'stream_source' => json_encode([self::A, self::B]), 'stream_display_name' => 'Klan HD'], 'edit');
 			$this->assertStringContainsString('data-hash="' . md5(self::B) . '"', $rTab);
 			$this->assertStringContainsString('source_audit_snapshot', $rTab);
+			$this->assertStringContainsString('sa-snap-zoom', $rTab);
 			$this->assertStringNotContainsString('/live/v/q/', $rTab);
 		} finally {
 			DatabaseFactory::reset();

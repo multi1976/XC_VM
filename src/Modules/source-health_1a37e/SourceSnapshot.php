@@ -8,8 +8,8 @@ use XcVm\Infrastructure\Database\DatabaseAware;
  * One picture of a source, to see that it carries the channel it is named
  * after: a source can answer, play, and be another channel altogether.
  *
- * Only on demand, one frame (the first keyframe, 320 px wide, a JPEG of about
- * 20 KB), a few seconds of one connection to the provider, at most SLOTS at
+ * Only on demand, one frame (the first keyframe, 960 px wide, a JPEG of about
+ * 60 KB, shown small and enlarged on a click), a few seconds of one connection to the provider, at most SLOTS at
  * once. A source whose account is full, whose login is on air through another
  * domain, that Source Audit found dead or that is a loop is not opened. The
  * stream's own picture comes from its own segments on disk, never from the
@@ -25,7 +25,8 @@ final class SourceSnapshot {
 	/** Pictures taken at the same time, across the panel. */
 	public const SLOTS = 3;
 	public const TIMEOUT_SEC = 15;
-	public const WIDTH = 320;
+	/** Wide enough to read a channel's logo once enlarged; shown small until clicked. */
+	public const WIDTH = 960;
 	/** The stream's own picture is taken again after this long. */
 	public const LIVE_FRESH_SEC = 60;
 
@@ -168,7 +169,9 @@ final class SourceSnapshot {
 	 */
 	public static function script(): string {
 		return <<<'JS'
-<style>.sa-snap-out img{display:block;max-width:240px;border-radius:4px;margin-top:4px}.sa-snap-out small{display:block}</style>
+<style>.sa-snap-out img{display:block;max-width:240px;border-radius:4px;margin-top:4px;cursor:zoom-in}.sa-snap-out small{display:block}
+#sa-snap-zoom{position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;cursor:zoom-out;padding:16px}
+#sa-snap-zoom img{max-width:96vw;max-height:92vh;border-radius:6px;box-shadow:0 8px 32px rgba(0,0,0,.6)}</style>
 <script>
 (function () {
 	if (window.saSnapReady) { return; }
@@ -184,7 +187,17 @@ final class SourceSnapshot {
 		}, 'json').fail(function () { out.innerHTML = '<small class="text-danger">the request failed</small>'; })
 			.always(function () { b.disabled = false; if (done) { done(); } });
 	}
+	// A click on a picture shows it at its full size; a click anywhere or Esc closes it.
+	var zoom = document.createElement('div');
+	zoom.id = 'sa-snap-zoom';
+	zoom.innerHTML = '<img alt="">';
+	document.body.appendChild(zoom);
+	function close() { zoom.style.display = 'none'; zoom.firstChild.removeAttribute('src'); }
+	zoom.addEventListener('click', close);
+	document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { close(); } });
 	document.addEventListener('click', function (e) {
+		var pic = e.target.closest('.sa-snap-out img');
+		if (pic) { zoom.firstChild.src = pic.src; zoom.style.display = 'flex'; return; }
 		var b = e.target.closest('.sa-snap');
 		if (b) { e.preventDefault(); take(b); return; }
 		var all = e.target.closest('.sa-snap-all');
