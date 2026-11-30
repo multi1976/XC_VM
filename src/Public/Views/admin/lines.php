@@ -67,6 +67,16 @@ $rStatusFilters = [1 => 'Active', 2 => 'Disabled', 3 => 'Banned', 4 => 'Expired'
                     </div>
                 </div>
             <?php endif; ?>
+            <div class="dropdown" id="col-chooser">
+                <button type="button" class="btn btn-sm btn-label-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+                    <i class="icon-base ti tabler-columns-3 me-1"></i><?= $language::get('columns') ?: 'Columns'; ?>
+                </button>
+                <div class="dropdown-menu dropdown-menu-end p-2" style="min-width:13rem">
+                    <div id="col-chooser-list"></div>
+                    <div class="dropdown-divider"></div>
+                    <button type="button" class="dropdown-item small" id="col-chooser-reset"><?= $language::get('reset_columns') ?: 'Show all columns'; ?></button>
+                </div>
+            </div>
         </div>
     </div>
     <div class="card-body border-bottom">
@@ -455,14 +465,15 @@ LayoutRenderer::renderFooter('admin');
                 targets: [0, 1, 8, 9, 14].concat(redis ? [7, 10] : [])
             }],
             columns: [{
+                    responsivePriority: 1,
                     data: null,
                     defaultContent: '',
                     orderable: false,
                     searchable: false,
                     className: 'control',
-                    responsivePriority: 2
                 },
                 {
+                    responsivePriority: 9,
                     data: 'id',
                     orderable: false,
                     searchable: false,
@@ -472,6 +483,7 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
+                    responsivePriority: 10,
                     data: 'id',
                     className: 'text-center',
                     render: function(d) {
@@ -479,23 +491,33 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
-                    data: 'username',
                     responsivePriority: 1,
+                    data: 'username',
                     render: function(d, t, row) {
-                        return '<a href="line?id=' + encodeURIComponent(row.id) + '" class="text-body fw-medium">' + esc(d) + '</a>' + (row.notes || []).map(function(n) { return '<small class="text-body-secondary d-block text-truncate" style="max-width:14rem" title="' + esc(n) + '">' + esc(n) + '</small>'; }).join('');
+                        // a long username or password is cut with an ellipsis: a value with no
+                        // space cannot wrap and pushed every other column off the screen
+                        return '<a href="line?id=' + encodeURIComponent(row.id) + '" class="text-body fw-medium d-inline-block text-truncate align-bottom" style="max-width:14rem" title="' + esc(d) + '">' + esc(d) + '</a>' + (row.notes || []).map(function(n) { return '<small class="text-body-secondary d-block text-truncate" style="max-width:14rem" title="' + esc(n) + '">' + esc(n) + '</small>'; }).join('');
                     }
                 },
                 {
+                    responsivePriority: 14,
                     data: 'password',
-                    render: esc
+                    render: function(d) {
+                        if (!d) {
+                            return '';
+                        }
+                        return '<span class="d-inline-block text-truncate align-bottom js-copy-pass" role="button" style="max-width:8rem;cursor:copy" title="' + esc(d) + '" data-pass="' + esc(d) + '">' + esc(d) + '</span>';
+                    }
                 },
                 {
+                    responsivePriority: 8,
                     data: 'owner_name',
                     render: function(d, t, row) {
                         return row.member_id > 0 ? '<a href="user?id=' + encodeURIComponent(row.member_id) + '" class="text-body">' + esc(d) + '</a>' : esc(d || '');
                     }
                 },
                 {
+                    responsivePriority: 3,
                     data: 'status',
                     className: 'text-center',
                     render: function(d) {
@@ -504,6 +526,7 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
+                    responsivePriority: 11,
                     data: 'active_connections',
                     className: 'text-center',
                     render: function(d) {
@@ -511,6 +534,7 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
+                    responsivePriority: 12,
                     data: 'trial',
                     className: 'text-center',
                     render: function(d) {
@@ -518,6 +542,7 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
+                    responsivePriority: 13,
                     data: 'restreamer',
                     className: 'text-center',
                     render: function(d) {
@@ -525,6 +550,7 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
+                    responsivePriority: 5,
                     data: 'active_connections',
                     className: 'text-center',
                     render: function(d, t, row) {
@@ -533,6 +559,7 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
+                    responsivePriority: 7,
                     data: 'max_connections',
                     className: 'text-center',
                     render: function(d) {
@@ -540,6 +567,7 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
+                    responsivePriority: 4,
                     data: 'exp_str',
                     className: 'text-center text-nowrap',
                     render: function(d, t, row) {
@@ -552,6 +580,7 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
+                    responsivePriority: 6,
                     data: 'last_active',
                     className: 'text-nowrap',
                     render: function(d, t, row) {
@@ -567,6 +596,7 @@ LayoutRenderer::renderFooter('admin');
                     }
                 },
                 {
+                    responsivePriority: 2,
                     data: null,
                     orderable: false,
                     searchable: false,
@@ -602,6 +632,79 @@ LayoutRenderer::renderFooter('admin');
                 topEnd: null
             }
         });
+
+        // A click on a cut password copies all of it.
+        jQuery('#lines-table tbody').on('click', '.js-copy-pass', function() {
+            var v = this.getAttribute('data-pass') || '';
+            if (navigator.clipboard) {
+                navigator.clipboard.writeText(v).then(function() {
+                    if (window.xcToast) {
+                        xcToast(<?= json_encode($language::get('copied') ?: 'Copied'); ?>, 'success');
+                    }
+                });
+            }
+        });
+
+        // Column chooser: which columns to show, kept per browser. A column
+        // hidden here is gone, so Responsive has less to fold under the + button.
+        (function() {
+            var KEY = 'xcvm.lines.hiddenColumns';
+            // control (0), Username (3) and Actions (14) always stay
+            var choosable = [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+            var names = {1: <?= json_encode($language::get('select') ?: 'Select'); ?>};
+            var load = function() {
+                try {
+                    var v = JSON.parse(window.localStorage.getItem(KEY) || '[]');
+                    return Array.isArray(v) ? v.filter(function(i) { return choosable.indexOf(i) !== -1; }) : [];
+                } catch (e) {
+                    return [];
+                }
+            };
+            var save = function(hidden) {
+                try {
+                    window.localStorage.setItem(KEY, JSON.stringify(hidden));
+                } catch (e) {}
+            };
+            var apply = function(hidden) {
+                choosable.forEach(function(i) {
+                    table.column(i).visible(hidden.indexOf(i) === -1, false);
+                });
+                table.columns.adjust();
+                if (table.responsive) {
+                    table.responsive.recalc();
+                }
+            };
+            var list = document.getElementById('col-chooser-list');
+            var render = function(hidden) {
+                list.innerHTML = choosable.map(function(i) {
+                    var label = names[i] || jQuery(table.column(i).header()).text().trim();
+                    return '<label class="dropdown-item d-flex align-items-center gap-2 py-1">' +
+                        '<input type="checkbox" class="form-check-input m-0" data-col="' + i + '"' + (hidden.indexOf(i) === -1 ? ' checked' : '') + '>' +
+                        '<span>' + esc(label) + '</span></label>';
+                }).join('');
+            };
+            var hidden = load();
+            render(hidden);
+            apply(hidden);
+            list.addEventListener('change', function(e) {
+                var col = parseInt(e.target.getAttribute('data-col'), 10);
+                if (isNaN(col)) {
+                    return;
+                }
+                hidden = hidden.filter(function(i) { return i !== col; });
+                if (!e.target.checked) {
+                    hidden.push(col);
+                }
+                save(hidden);
+                apply(hidden);
+            });
+            document.getElementById('col-chooser-reset').addEventListener('click', function() {
+                hidden = [];
+                save(hidden);
+                render(hidden);
+                apply(hidden);
+            });
+        })();
 
         // Filters.
         jQuery('#filter-reseller').select2({
