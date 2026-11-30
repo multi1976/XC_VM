@@ -71,6 +71,16 @@ $rSelectedServer = (int) RequestManager::get('server_id', RequestManager::get('s
                     </div>
                 </div>
             <?php endif; ?>
+            <div class="dropdown" id="col-chooser">
+                <button type="button" class="btn btn-sm btn-label-secondary dropdown-toggle" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+                    <i class="icon-base ti tabler-columns-3 me-1"></i><?= $language::get('columns') ?: 'Columns'; ?>
+                </button>
+                <div class="dropdown-menu dropdown-menu-end p-2" style="min-width:13rem">
+                    <div id="col-chooser-list"></div>
+                    <div class="dropdown-divider"></div>
+                    <button type="button" class="dropdown-item small" id="col-chooser-reset"><?= $language::get('reset_columns') ?: 'Show all columns'; ?></button>
+                </div>
+            </div>
         </div>
     </div>
     <div class="card-body border-bottom">
@@ -118,6 +128,10 @@ $rSelectedServer = (int) RequestManager::get('server_id', RequestManager::get('s
             </div>
         </div>
     </div>
+    <style>
+        /* a title wrapped every word onto its own line once the table got tight */
+        #streams-table td.xc-col-title { min-width: 9rem; }
+    </style>
     <div class="card-datatable table-responsive">
         <table id="streams-table" class="table" style="width:100%">
             <thead>
@@ -352,19 +366,21 @@ LayoutRenderer::renderFooter('admin');
                     orderable: false,
                     searchable: false,
                     className: 'control',
-                    responsivePriority: 2
+                    responsivePriority: 1
                 },
                 {
                     data: 'id',
                     orderable: false,
                     searchable: false,
                     className: 'text-center',
+                    responsivePriority: 5,
                     render: function(d) {
                         return '<input type="checkbox" class="form-check-input row-check" data-id="' + esc(d) + '"' + (selected[d] ? ' checked' : '') + '>';
                     }
                 },
                 {
                     data: 'display_id',
+                    responsivePriority: 8,
                     className: 'text-center',
                     render: function(d, t, row) {
                         return '<a href="stream_view?id=' + encodeURIComponent(row.id) + '" class="text-body">' + esc(d) + '</a>';
@@ -372,6 +388,7 @@ LayoutRenderer::renderFooter('admin');
                 },
                 {
                     data: 'icon',
+                    responsivePriority: 12,
                     orderable: false,
                     render: function(d) {
                         return d ? '<a href="resize?maxw=512&maxh=512&url=' + encodeURIComponent(d) + '" target="_blank"><img loading="lazy" src="resize?maxw=96&maxh=32&url=' + encodeURIComponent(d) + '" alt=""></a>' : '';
@@ -380,6 +397,7 @@ LayoutRenderer::renderFooter('admin');
                 {
                     data: 'title',
                     responsivePriority: 1,
+                    className: 'xc-col-title',
                     render: function(d, t, row) {
                         var badges = '';
                         if (row.archive) {
@@ -396,6 +414,7 @@ LayoutRenderer::renderFooter('admin');
                 },
                 {
                     data: 'server_name',
+                    responsivePriority: 9,
                     render: function(d, t, row) {
                         if (!d) {
                             return '<span class="text-body-secondary">No Server Selected</span>';
@@ -415,6 +434,7 @@ LayoutRenderer::renderFooter('admin');
                 },
                 {
                     data: 'clients',
+                    responsivePriority: 4,
                     className: 'text-center',
                     render: function(d, t, row) {
                         if (d > 0 && canLive) {
@@ -425,6 +445,7 @@ LayoutRenderer::renderFooter('admin');
                 },
                 {
                     data: 'status',
+                    responsivePriority: 3,
                     className: 'text-center text-nowrap',
                     render: function(d, t, row) {
                         var dot = failsDot(row.fails, row.id, row.server_col_id);
@@ -440,6 +461,7 @@ LayoutRenderer::renderFooter('admin');
                 },
                 {
                     data: null,
+                    responsivePriority: 11,
                     orderable: false,
                     searchable: false,
                     className: 'text-center',
@@ -453,6 +475,7 @@ LayoutRenderer::renderFooter('admin');
                 },
                 {
                     data: 'epg',
+                    responsivePriority: 10,
                     orderable: false,
                     className: 'text-center',
                     render: function(d, t, row) {
@@ -467,22 +490,24 @@ LayoutRenderer::renderFooter('admin');
                 },
                 {
                     data: 'info',
+                    responsivePriority: 7,
                     orderable: false,
                     render: function(d) {
                         if (!d) {
                             return '<small class="text-body-secondary">—</small>';
                         }
-                        return '<div class="d-flex flex-wrap gap-1">' +
-                            '<span class="badge bg-label-secondary">' + esc(d.bitrate) + ' Kbps</span>' +
-                            '<span class="badge bg-label-primary">' + esc(d.resolution) + '</span>' +
-                            '<span class="badge bg-label-info">' + esc(d.video) + '</span>' +
-                            '<span class="badge bg-label-success">' + esc(d.audio) + '</span>' +
-                            '<span class="badge bg-label-secondary">' + esc(d.speed) + '</span>' +
-                            '<span class="badge bg-label-secondary">' + esc(d.fps) + '</span></div>';
+                        // two short lines: a column of six badges was the widest on the page
+                        var av = [d.video, d.audio].filter(Boolean).join('/');
+                        var l1 = [d.resolution, av].filter(Boolean).map(esc).join(' · ');
+                        var l2 = [d.bitrate ? d.bitrate + ' Kbps' : '', d.fps, d.speed].filter(function(v) {
+                            return v && v !== '--';
+                        }).map(esc).join(' · ');
+                        return '<div class="lh-sm text-nowrap"><span class="fw-medium">' + l1 + '</span><br><small class="text-body-secondary">' + l2 + '</small></div>';
                     }
                 },
                 {
                     data: 'usage',
+                    responsivePriority: 6,
                     orderable: false,
                     searchable: false,
                     className: 'text-nowrap',
@@ -491,18 +516,21 @@ LayoutRenderer::renderFooter('admin');
                             return '<small class="text-body-secondary">—</small>';
                         }
                         var p = PRODUCER[d.producer] || null;
-                        var html = '<div class="d-flex flex-wrap gap-1">';
+                        // one line: the producer badge, then CPU and RAM as text (three
+                        // stacked badges made every row three badges tall)
+                        var html = '<div class="lh-sm text-nowrap">';
                         if (p) {
-                            html += '<span class="badge bg-label-' + p[0] + '">' + p[1] + '</span>';
+                            html += '<span class="badge bg-label-' + p[0] + '">' + p[1] + '</span><br>';
                         }
-                        html += '<span class="badge bg-label-' + cpuTone(d.cpu) + '" title="CPU">' +
+                        html += '<small><span class="text-' + cpuTone(d.cpu) + '" title="CPU">' +
                             (d.cpu == null ? '—' : Number(d.cpu).toFixed(1) + '%') + '</span>' +
-                            '<span class="badge bg-label-secondary" title="RAM">' + esc(fmtBytes(d.mem)) + '</span></div>';
+                            '<span class="text-body-secondary"> · </span><span class="text-body-secondary" title="RAM">' + esc(fmtBytes(d.mem)) + '</span></small></div>';
                         return html;
                     }
                 },
                 {
                     data: null,
+                    responsivePriority: 2,
                     orderable: false,
                     searchable: false,
                     className: 'text-center',
@@ -539,6 +567,67 @@ LayoutRenderer::renderFooter('admin');
                 topEnd: 'search'
             }
         });
+
+        // Column chooser: which columns to show, kept per browser. A column
+        // hidden here is gone, so Responsive has less to fold under the + button.
+        (function() {
+            var KEY = 'xcvm.streams.hiddenColumns';
+            // index => header text; control (0), Title (4) and Actions (12) always stay
+            var choosable = [1, 2, 3, 5, 6, 7, 8, 9, 10, 11];
+            var names = {1: <?= json_encode($language::get('select') ?: 'Select'); ?>};
+            var load = function() {
+                try {
+                    var v = JSON.parse(window.localStorage.getItem(KEY) || '[]');
+                    return Array.isArray(v) ? v.filter(function(i) { return choosable.indexOf(i) !== -1; }) : [];
+                } catch (e) {
+                    return [];
+                }
+            };
+            var save = function(hidden) {
+                try {
+                    window.localStorage.setItem(KEY, JSON.stringify(hidden));
+                } catch (e) {}
+            };
+            var apply = function(hidden) {
+                choosable.forEach(function(i) {
+                    table.column(i).visible(hidden.indexOf(i) === -1, false);
+                });
+                table.columns.adjust();
+                if (table.responsive) {
+                    table.responsive.recalc();
+                }
+            };
+            var list = document.getElementById('col-chooser-list');
+            var render = function(hidden) {
+                list.innerHTML = choosable.map(function(i) {
+                    var label = names[i] || jQuery(table.column(i).header()).text().trim();
+                    return '<label class="dropdown-item d-flex align-items-center gap-2 py-1">' +
+                        '<input type="checkbox" class="form-check-input m-0" data-col="' + i + '"' + (hidden.indexOf(i) === -1 ? ' checked' : '') + '>' +
+                        '<span>' + esc(label) + '</span></label>';
+                }).join('');
+            };
+            var hidden = load();
+            render(hidden);
+            apply(hidden);
+            list.addEventListener('change', function(e) {
+                var col = parseInt(e.target.getAttribute('data-col'), 10);
+                if (isNaN(col)) {
+                    return;
+                }
+                hidden = hidden.filter(function(i) { return i !== col; });
+                if (!e.target.checked) {
+                    hidden.push(col);
+                }
+                save(hidden);
+                apply(hidden);
+            });
+            document.getElementById('col-chooser-reset').addEventListener('click', function() {
+                hidden = [];
+                save(hidden);
+                render(hidden);
+                apply(hidden);
+            });
+        })();
 
         ['filter-category', 'filter-server', 'filter-status'].forEach(function(id) {
             document.getElementById(id).addEventListener('change', function() {
