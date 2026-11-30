@@ -1,0 +1,14 @@
+{
+    "name": "quick-panel",
+    "title": "Quick Panel",
+    "hash_id": "1b53947bab472b309c2ce7a72109e4af",
+    "description": "A phone-first page for the everyday jobs: find a line and see its status, expiry and live connections; extend, enable, disable or kick it; create a line from a package and share its playlist; restart the streams that are down.",
+    "version": "0.1.0",
+    "requires_core": ">=2.7.4",
+    "environment": "main",
+    "priority": 0,
+    "dependencies": [],
+    "optional_dependencies": [],
+    "has_navbar": true,
+    "has_settings": false
+}
