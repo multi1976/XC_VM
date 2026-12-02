@@ -73,6 +73,16 @@ if (RequestManager::has('id')) {
             $rMime = ($streamType === 'hls')
                 ? 'application/x-mpegURL'
                 : ($rMimeMap[strtolower($streamType)] ?? 'video/mp4');
+            // A movie or an episode kept as an MPEG-TS file (a symlink to a .ts
+            // source keeps that container): browsers play TS only inside HLS, so
+            // mpegts.js plays the file through Media Source Extensions instead.
+            $rPlayTs = $streamType !== 'hls' && strtolower($streamType) === 'ts';
+            $rPlayerCfg = json_encode(array(
+                'url' => $rURL,
+                'mime' => $rMime,
+                'ts' => $rPlayTs,
+                'container' => strtolower($streamType),
+            ), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES);
 
 ?>
             <html>
@@ -81,6 +91,9 @@ if (RequestManager::has('id')) {
                 <script src="assets/js/vendor.min.js"></script>
                 <link rel="stylesheet" href="assets/vendor/libs/videojs/video-js.min.css">
                 <script src="assets/vendor/libs/videojs/video.min.js"></script>
+                <?php if ($rPlayTs): ?>
+                    <script src="assets/vendor/libs/mpegts/mpegts.min.js"></script>
+                <?php endif; ?>
                 <style>
                     html,
                     body {
@@ -91,24 +104,120 @@ if (RequestManager::has('id')) {
                         overflow: hidden;
                         background: #000;
                     }
+
+                    #ts__player {
+                        width: 100%;
+                        height: 100%;
+                        background: #000;
+                    }
+
+                    #player__note {
+                        position: absolute;
+                        left: 0;
+                        right: 0;
+                        bottom: 0;
+                        padding: 14px 16px;
+                        background: rgba(0, 0, 0, .82);
+                        color: #f1f1f1;
+                        font: 14px/1.45 system-ui, sans-serif;
+                        z-index: 10;
+                    }
+
+                    /* Our note says it better, with the VLC link. */
+                    .vjs-error .vjs-error-display {
+                        display: none;
+                    }
+
+                    #player__note[hidden] {
+                        display: none;
+                    }
+
+                    #player__note button {
+                        margin: 8px 8px 0 0;
+                        padding: 6px 12px;
+                        border: 0;
+                        border-radius: 6px;
+                        background: #3b6fd4;
+                        color: #fff;
+                        font: inherit;
+                        cursor: pointer;
+                    }
                 </style>
             </head>
 
             <body>
-                <video id="now__playing__player" class="video-js vjs-big-play-centered" controls preload="auto"></video>
+                <?php if ($rPlayTs): ?>
+                    <video id="ts__player" controls autoplay playsinline></video>
+                <?php else: ?>
+                    <video id="now__playing__player" class="video-js vjs-big-play-centered" controls preload="auto"></video>
+                <?php endif; ?>
+                <div id="player__note" role="status" hidden>
+                    <div id="player__note_text"></div>
+                    <button type="button" id="player__copy">Copy link for VLC</button><span id="player__copied"></span>
+                </div>
                 <script>
-                    $(document).ready(function() {
-                        var rPlayer = videojs("now__playing__player", {
-                            autoplay: true,
-                            fill: true,
-                            liveui: true,
-                            controls: true
+                    (function() {
+                        var cfg = <?php echo $rPlayerCfg; ?>;
+
+                        // What a browser cannot play is said plainly, with the link to
+                        // open in VLC (valid for this session and this IP for a few hours).
+                        function note(text) {
+                            document.getElementById('player__note_text').textContent = text;
+                            document.getElementById('player__note').hidden = false;
+                        }
+                        document.getElementById('player__copy').addEventListener('click', function() {
+                            var done = function() { document.getElementById('player__copied').textContent = ' Copied.'; };
+                            if (navigator.clipboard && window.isSecureContext) {
+                                navigator.clipboard.writeText(cfg.url).then(done, function() { window.prompt('Copy the link:', cfg.url); });
+                            } else {
+                                window.prompt('Copy the link:', cfg.url);
+                            }
                         });
-                        rPlayer.src({
-                            src: "<?php echo $rURL; ?>",
-                            type: "<?php echo $rMime; ?>"
+                        function failed() {
+                            if (cfg.container === 'mkv' || cfg.container === 'avi' || cfg.container === 'wmv' || cfg.container === 'flv') {
+                                note('This browser cannot play a .' + cfg.container + ' file. The file itself may be fine: open it in VLC to check it.');
+                            } else {
+                                note('This browser could not play it: the server or the network failed, or the video or audio codec is one browsers do not play (HEVC, AC3, E-AC3, MP2, DTS). Open it in VLC to check it.');
+                            }
+                        }
+
+                        if (cfg.ts) {
+                            var video = document.getElementById('ts__player');
+                            if (!window.mpegts || !mpegts.getFeatureList().msePlayback) {
+                                note('This browser cannot play a .ts file (it lacks Media Source Extensions). Open it in VLC.');
+                                return;
+                            }
+                            var p = mpegts.createPlayer({type: 'mpegts', isLive: false, url: cfg.url}, {enableWorker: true, lazyLoad: false});
+                            p.attachMediaElement(video);
+                            p.on(mpegts.Events.ERROR, failed);
+                            video.addEventListener('error', failed);
+                            p.load();
+                            var started = p.play();
+                            if (started && started.catch) {
+                                started.catch(function() {});
+                            }
+                            // A TS file plays from the start: mpegts.js cannot seek in one.
+                            video.addEventListener('seeking', function once() {
+                                video.removeEventListener('seeking', once);
+                                note('Seeking is not possible in a .ts file in the browser: it plays from the start. VLC can seek in it.');
+                            });
+                            return;
+                        }
+
+                        $(document).ready(function() {
+                            var rPlayer = videojs("now__playing__player", {
+                                autoplay: true,
+                                fill: true,
+                                liveui: true,
+                                controls: true
+                            });
+                            rPlayer.on('error', failed);
+                            rPlayer.src({
+                                src: cfg.url,
+                                type: cfg.mime
+                            });
                         });
-                    });
+                    })();
                 </script>
             </body>
 
