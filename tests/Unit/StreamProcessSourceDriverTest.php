@@ -185,6 +185,19 @@ final class StreamProcessSourceDriverTest extends TestCase {
 		$this->assertStringContainsString('Module source unavailable', $m->invoke(null, 'acmedash://p/c'));
 	}
 
+	public function testAProbeOfAModuleSourceGoesToTheAddressItReads(): void {
+		SourceDriverRegistry::register(new class(['mapme']) extends TestSourceDriver {
+			public static function upstream(string $rURL): ?string {
+				return str_starts_with($rURL, 'mapme://') ? 'http://' . substr($rURL, 8) : null;
+			}
+		}, 80);
+		$m = new ReflectionMethod(\XcVm\Public\Controllers\Admin\Ajax\StreamToolsAjaxController::class, 'driverUpstream');
+		$m->setAccessible(true);
+		$this->assertSame('http://prov.test:80/live/u/p/1.ts', $m->invoke(null, 'mapme://prov.test:80/live/u/p/1.ts'));
+		$this->assertNull($m->invoke(null, 'acmedash://p/c'), 'a driver without upstream() keeps the available/unavailable line');
+		$this->assertNull($m->invoke(null, 'http://src/live.ts'), 'a plain source is probed as it is');
+	}
+
 	public function testRefusedSourceIsSkippedAndLogged(): void {
 		$e = self::call('driverSpecEntries', 42, self::live(['enable_transcode' => 1]), [], 'acmedash://p/c', '1', ['seg_time' => 6, 'seg_list_size' => 8, 'seg_delete_threshold' => 4], null);
 		$this->assertSame([], $e);

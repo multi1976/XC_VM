@@ -244,7 +244,13 @@ class StreamToolsAjaxController extends BaseAjaxController {
 			$rServerID = intval(RequestManager::get('server'));
 		}
 
-		$rStreamInfoText = self::driverSourceTable((string) RequestManager::get('url')) ?? "<table style='width: 380px;' class='table-data' align='center'><tbody><tr><td colspan='4'>Stream probe failed!</td></tr></tbody></table>";
+		// A module's source (golive://…) is probed at the address it reads, as the
+		// picture is; only a driver that cannot say gets the available/unavailable line.
+		$rUpstream = self::driverUpstream((string) RequestManager::get('url'));
+		if ($rUpstream !== null) {
+			RequestManager::update('url', $rUpstream);
+		}
+		$rStreamInfoText = ($rUpstream === null ? self::driverSourceTable((string) RequestManager::get('url')) : null) ?? "<table style='width: 380px;' class='table-data' align='center'><tbody><tr><td colspan='4'>Stream probe failed!</td></tr></tbody></table>";
 		$rStreamInfo = null;
 
 		if (!empty(RequestManager::get('url'))) {
@@ -518,6 +524,16 @@ class StreamToolsAjaxController extends BaseAjaxController {
 	 * ffprobe reads. A driver source has no codecs to show before its engine
 	 * runs; the driver only says whether it is reachable.
 	 */
+	/** The plain address a module's source reads (golive://h/p → http://h/p), or null. */
+	private static function driverUpstream(string $rURL): ?string {
+		$rDriver = SourceDriverRegistry::for($rURL);
+		if ($rDriver === null || !method_exists($rDriver, 'upstream')) {
+			return null;
+		}
+		$rUp = $rDriver::upstream($rURL);
+		return is_string($rUp) && $rUp !== '' ? $rUp : null;
+	}
+
 	private static function driverSourceTable(string $rURL): ?string {
 		$rDriver = SourceDriverRegistry::for($rURL);
 		if ($rDriver === null) {
