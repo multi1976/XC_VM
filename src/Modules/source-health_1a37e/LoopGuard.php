@@ -81,7 +81,7 @@ final class LoopGuard {
 					}
 					$rKind = isset($rPulls['streams'][$s['stream_id']][$rIP]) ? 'loop' : 'feeds';
 					if ($rBest === null || ($rKind === 'loop' && $rBest['kind'] === 'feeds')) {
-						$rBest = ['stream_id' => $s['stream_id'], 'hash' => md5(trim($s['source'])), 'kind' => $rKind, 'host' => $rHost, 'ip' => $rIP] + $rPulls['ips'][$rIP];
+						$rBest = ['stream_id' => $s['stream_id'], 'hash' => SourceProber::key($s['source']), 'kind' => $rKind, 'host' => $rHost, 'ip' => $rIP] + $rPulls['ips'][$rIP];
 					}
 				}
 			}
@@ -155,7 +155,7 @@ final class LoopGuard {
 				if ($rHost === '') {
 					continue;
 				}
-				$rOut[] = ['stream_id' => (int) $s['id'], 'source' => $rSource, 'hosts' => array_values(array_unique([$rHost, ...($rRedirects[(int) $s['id']][md5($rSource)] ?? [])]))];
+				$rOut[] = ['stream_id' => (int) $s['id'], 'source' => $rSource, 'hosts' => array_values(array_unique([$rHost, ...($rRedirects[(int) $s['id']][SourceProber::key($rSource)] ?? [])]))];
 			}
 		}
 		return $rOut;

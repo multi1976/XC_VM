@@ -25,7 +25,8 @@ final class ProviderAccount {
 
 	/** @return array{key:string, host:string, base:string, user:string, pass:string}|null */
 	public static function parse(string $rUrl): ?array {
-		$rParts = parse_url(trim($rUrl));
+		$rUrl = SourceProber::normalize($rUrl);
+		$rParts = parse_url($rUrl);
 		if (!is_array($rParts) || empty($rParts['host']) || !in_array(strtolower((string) ($rParts['scheme'] ?? '')), ['http', 'https'], true)) {
 			return null;
 		}

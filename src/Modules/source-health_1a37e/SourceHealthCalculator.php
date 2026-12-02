@@ -178,7 +178,7 @@ final class SourceHealthCalculator {
 		$rWindow = max(1, $rNow - $rFrom);
 		foreach ($rStats as $rKey => &$rRow) {
 			$rRow['uptime_sec'] = min($rRow['uptime_sec'], $rWindow * max(1, count($rLast)));
-			$rProbe = $rProbes[md5((string) $rKey)] ?? null;
+			$rProbe = $rProbes[SourceProber::key((string) $rKey)] ?? null;
 			$rRow['probe_ok'] = (int) ($rProbe['ok'] ?? 0);
 			$rRow['probe_total'] = (int) ($rProbe['total'] ?? 0);
 			$rRow['probe'] = $rProbe;
@@ -416,7 +416,7 @@ final class SourceHealthCalculator {
 		}
 		$rVia = [];
 		foreach (array_values($rSources) as $i => $rSource) {
-			foreach ($rRedirects[md5(trim((string) $rSource))] ?? [] as $rHost) {
+			foreach ($rRedirects[SourceProber::key((string) $rSource)] ?? [] as $rHost) {
 				$rHost = strtolower(trim((string) $rHost));
 				if ($rHost !== '' && !isset($rHosts[$rHost])) {
 					$rVia[$rHost][$i] = '';

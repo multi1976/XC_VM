@@ -135,7 +135,7 @@ final class SourceFinder {
 				}
 				$rKey = SourceProber::accountKey($rUrl);
 				$rAcct = $rKey !== null ? ($rAccounts[md5($rKey)] ?? null) : null;
-				if (ProviderAccount::deadReason($rAcct, $rNow) !== null || ($p['exp'] !== null && $p['exp'] < $rNow) || (($rAudit[md5($rUrl)]['status'] ?? '') === 'dead')) {
+				if (ProviderAccount::deadReason($rAcct, $rNow) !== null || ($p['exp'] !== null && $p['exp'] < $rNow) || (($rAudit[SourceProber::key($rUrl)]['status'] ?? '') === 'dead')) {
 					continue;
 				}
 				// The module's own answer is fresher than the core's hourly one.
@@ -145,7 +145,7 @@ final class SourceFinder {
 				$rList[$rId] = [
 					'provider' => $p['id'], 'provider_name' => $p['name'], 'channel' => $c['channel'], 'name' => $c['name'], 'url' => $rUrl,
 					'max' => $rMax, 'active' => $rActive, 'spare' => $rSpare, 'health' => $rHostHealth[$p['host']] ?? null,
-					'note' => (($rAudit[md5($rUrl)]['status'] ?? '') === 'ok') ? 'checked ok' : '',
+					'note' => (($rAudit[SourceProber::key($rUrl)]['status'] ?? '') === 'ok') ? 'checked ok' : '',
 					'same' => self::sameAs($rLogins[(string) self::login($rUrl)] ?? [], (string) $rKey),
 					'login' => (string) self::login($rUrl),
 					'feeds' => $rLoopKind === 'feeds',

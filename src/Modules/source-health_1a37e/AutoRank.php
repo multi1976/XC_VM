@@ -131,14 +131,14 @@ final class AutoRank {
 		$rDrops = [];
 		foreach ($rEvents as $rEvent) {
 			if (in_array($rEvent['action'], ['STREAM_FAILED', 'STREAM_START_FAIL'], true) && trim((string) $rEvent['source']) !== '') {
-				$rDrops[md5(trim((string) $rEvent['source']))][] = (int) $rEvent['date'];
+				$rDrops[SourceProber::key((string) $rEvent['source'])][] = (int) $rEvent['date'];
 			}
 		}
 		$rRunning = $rTo >= time() - 60 ? SourceHealthRepository::running($rStreamID) : [];
 		$rRows = SourceHealthCalculator::compute($rSources, $rEvents, $rFrom, $rTo, $rRunning, SourceHealthRepository::probeStats($rStreamID, $rFrom, $rDrops));
 		$rProfiles = self::profiles($rStreamID);
 		foreach ($rRows as &$rRow) {
-			$rRow['profile'] = $rProfiles[md5(trim((string) $rRow['source']))] ?? '';
+			$rRow['profile'] = $rProfiles[SourceProber::key((string) $rRow['source'])] ?? '';
 		}
 		unset($rRow);
 		return $rRows;
@@ -167,7 +167,7 @@ final class AutoRank {
 
 	/** Can this source be put first? Returns why not, or null. PURE. */
 	public static function ineligible(array $rRow, array $rAudit): ?string {
-		$rStatus = (string) ($rAudit[md5(trim((string) $rRow['source']))]['status'] ?? '');
+		$rStatus = (string) ($rAudit[SourceProber::key((string) $rRow['source'])]['status'] ?? '');
 		return match (true) {
 			$rRow['score'] === null                                  => 'nothing measured',
 			in_array($rRow['confidence'], ['none', 'low'], true)      => 'too little data',
@@ -248,7 +248,7 @@ final class AutoRank {
 		$rBucket = static function (array $r) use ($rAudit, $rGroup): int {
 			$rProfile = (string) ($r['profile'] ?? '');
 			return match (true) {
-				in_array((string) ($rAudit[md5(trim((string) $r['source']))]['status'] ?? ''), ['dead', 'down', 'loop'], true) => 3,
+				in_array((string) ($rAudit[SourceProber::key((string) $r['source'])]['status'] ?? ''), ['dead', 'down', 'loop'], true) => 3,
 				$rGroup !== '' && $rProfile === $rGroup => 0,
 				$rProfile === '' => 1,
 				default => 2,
@@ -310,7 +310,7 @@ final class AutoRank {
 		// A source on air now is working, whatever Source Audit found earlier:
 		// its dead or down is stale, and nothing safe may be built on it.
 		// A loop is off on air too: on air, the stream is playing itself.
-		$rStatusOf = static fn (array $r): string => (string) ($rAudit[md5(trim((string) $r['source']))]['status'] ?? '');
+		$rStatusOf = static fn (array $r): string => (string) ($rAudit[SourceProber::key((string) $r['source'])]['status'] ?? '');
 		$rOff = static fn (array $r): bool => $rStatusOf($r) === 'loop' || (empty($r['running']) && in_array($rStatusOf($r), ['dead', 'down'], true));
 		$rSay = static fn (array $r): string => $rStatusOf($r) === 'loop' ? 'a loop' : $rStatusOf($r);
 		$rFirst = $rRows[0];
@@ -379,7 +379,7 @@ final class AutoRank {
 		[$rOld, $rNew] = $rKind === 'first' ? [$rFirst, $rTop] : [$rRows[1], $rByIndex[$rOrder[1]]];
 		return ['state' => $rState, 'decision' => [
 			'kind' => $rKind,
-			'old_hash' => md5(trim((string) $rOld['source'])), 'new_hash' => md5(trim((string) $rNew['source'])), 'old_index' => (int) $rOld['index'], 'new_index' => (int) $rNew['index'],
+			'old_hash' => SourceProber::key((string) $rOld['source']), 'new_hash' => SourceProber::key((string) $rNew['source']), 'old_index' => (int) $rOld['index'], 'new_index' => (int) $rNew['index'],
 			'old_score' => $rOld['score'], 'new_score' => $rNew['score'],
 			'old_value' => SourceHealthCalculator::rankValue($rOld), 'new_value' => SourceHealthCalculator::rankValue($rNew),
 			'old_profile' => $rLetter($rOld), 'new_profile' => $rLetter($rNew),
@@ -470,7 +470,7 @@ final class AutoRank {
 			$rByHash = [];
 			if ($rSources !== []) {
 				foreach (self::rows((int) $d['stream_id'], $rSources, (int) $d['decided_at'], (int) $d['decided_at'] + self::OUTCOME_SEC) as $r) {
-					$rByHash[md5(trim((string) $r['source']))] = $r;
+					$rByHash[SourceProber::key((string) $r['source'])] = $r;
 				}
 			}
 			[$rFailovers, $rSwitches] = $rSources === [] ? [null, null] : self::switches(
@@ -516,8 +516,8 @@ final class AutoRank {
 			$rPrev = $rLast[$rServer] ?? null;
 			if ($rPrev !== null && $rPrev !== $rSource) {
 				$rFailovers++;
-				$a = $rProfiles[md5($rPrev)] ?? '';
-				$b = $rProfiles[md5($rSource)] ?? '';
+				$a = $rProfiles[SourceProber::key($rPrev)] ?? '';
+				$b = $rProfiles[SourceProber::key($rSource)] ?? '';
 				if ($a !== '' && $b !== '' && $a !== $b) {
 					$rSwitches++;
 				}

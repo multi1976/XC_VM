@@ -32,7 +32,36 @@ final class SourceProber {
 	/** …after skipping this many: servers send a buffered burst on connect, which says nothing about keeping up. */
 	public const BURST_SEC = 4;
 	/** Schemes a probe can open from MAIN. */
-	public const SCHEMES = ['http', 'https', 'rtmp', 'rtmps', 'rtsp'];
+	public const SCHEMES = ['http', 'https', 'rtmp', 'rtmps', 'rtsp', 'golive', 'golives'];
+	/**
+	 * Schemes that are another way to reach the same http(s) source: golive://
+	 * and golives:// hand the source to the golive engine instead of ffmpeg
+	 * (GoliveDriver::upstream()). For Source Health they are the same source.
+	 */
+	public const ALIASES = ['golive' => 'http', 'golives' => 'https'];
+
+	/**
+	 * A source as Source Health knows it: trimmed, with a golive(s):// scheme
+	 * written as the http(s):// it stands for. Everything that is fetched,
+	 * keyed or grouped by account goes through this. PURE.
+	 */
+	public static function normalize(string $rSource): string {
+		$rSource = trim($rSource);
+		if (preg_match('~^([A-Za-z][A-Za-z0-9+.-]*)://~', $rSource, $m) === 1 && isset(self::ALIASES[strtolower($m[1])])) {
+			return self::ALIASES[strtolower($m[1])] . substr($rSource, strlen($m[1]));
+		}
+		return $rSource;
+	}
+
+	/**
+	 * The key a source is kept under in every Source Health table
+	 * (source_health_profiles, probes, audit, rank, loops…): md5 of its
+	 * normalized form, so golive://h/p and http://h/p share one history.
+	 * Other modules that read those tables (golive) use this too. PURE.
+	 */
+	public static function key(string $rSource): string {
+		return md5(self::normalize($rSource));
+	}
 
 	/** First path segments of an Xtream-style URL that come before <user>/<pass>/<id>. */
 	public const KINDS = ['live', 'movie', 'series', 'timeshift', 'hls', 'play'];
@@ -45,7 +74,7 @@ final class SourceProber {
 	 * Any other path keeps everything but its last segment (the channel id).
 	 */
 	public static function accountKey(string $rUrl): ?string {
-		$rParts = parse_url(trim($rUrl));
+		$rParts = parse_url(self::normalize($rUrl));
 		if (!is_array($rParts) || empty($rParts['host'])) {
 			return null;
 		}
@@ -78,7 +107,7 @@ final class SourceProber {
 			return $rCurrent;
 		}
 		$rWhere = static function (string $rUrl): ?array {
-			$p = parse_url(trim($rUrl));
+			$p = parse_url(self::normalize($rUrl));
 			if (!is_array($p) || empty($p['host'])) {
 				return null;
 			}
@@ -127,7 +156,7 @@ final class SourceProber {
 		foreach ($rCandidates as $rCandidate) {
 			$rSource = trim($rCandidate['source']);
 			$rScheme = strtolower((string) parse_url($rSource, PHP_URL_SCHEME));
-			$rLast = $rLastProbe[$rCandidate['stream_id'] . ':' . md5($rSource)] ?? 0;
+			$rLast = $rLastProbe[$rCandidate['stream_id'] . ':' . self::key($rSource)] ?? 0;
 			if ($rNow - $rLast < self::INTERVAL_SEC) {
 				continue;
 			}
@@ -187,6 +216,7 @@ final class SourceProber {
 	 * @return array{ok: bool, open_ms: ?int, speed: ?float, label: string, error: string, redirect_hosts?: list<string>}
 	 */
 	public static function probe(string $rUrl, array $rFetch, string $rProbe, string $rFfmpeg): array {
+		$rUrl = self::normalize($rUrl);   // a golive:// source is probed at the http(s) address it stands for
 		$rResult = self::probeStream($rUrl, $rFetch, $rProbe, $rFfmpeg);
 		if (preg_match('~^https?://~i', $rUrl)) {
 			$rTrace = self::trace($rUrl, $rFetch);
@@ -209,7 +239,7 @@ final class SourceProber {
 	 * @return list<string>
 	 */
 	public static function redirectHosts(string $rUrl, array $rFetch, int $rMaxHops = 3): array {
-		return self::trace($rUrl, $rFetch, $rMaxHops)['hosts'];
+		return self::trace(self::normalize($rUrl), $rFetch, $rMaxHops)['hosts'];
 	}
 
 	/**

@@ -88,7 +88,7 @@ final class SourceActions {
 			$rTaken = [];
 			$rSeen = [];
 			foreach ($rStream['sources'] as $i => $rSource) {
-				$rHash = md5($rSource);
+				$rHash = SourceProber::key($rSource);
 				if (!isset($rWant[$rHash])) {
 					$rKeep[] = $rSource;
 					continue;
@@ -150,7 +150,7 @@ final class SourceActions {
 				if ($rSource === '') {
 					continue;
 				}
-				$rHash = md5($rSource);
+				$rHash = SourceProber::key($rSource);
 				$rOff = in_array($rState[$rHash]['status'] ?? '', $rAction === 'delete' ? ['dead'] : ['dead', 'down'], true);
 				if ($rHost !== '' && SourceAudit::host($rSource) === $rHost && $rOff) {
 					$rWanted[$rStream['id']][$rHash] = true;
@@ -207,7 +207,7 @@ final class SourceActions {
 	public static function add(array $rItems, int $rUserID, int $rNow): array {
 		$rProviders = SourceFinder::providers();
 		$rState = SourceHealthRepository::auditState();
-		$rOnAir = array_flip(array_map(static fn (string $s): string => md5(trim($s)), SourceHealthRepository::onAirSources()));
+		$rOnAir = array_flip(array_map(static fn (string $s): string => SourceProber::key($s), SourceHealthRepository::onAirSources()));
 		$rByStream = [];
 		foreach ($rItems as [$rStreamID, $rProviderID, $rChannel]) {
 			$rByStream[(int) $rStreamID][] = [(int) $rProviderID, (int) $rChannel];
@@ -227,7 +227,7 @@ final class SourceActions {
 			$rWorks = false;
 			$rHave = [];
 			foreach ($rBefore as $rSource) {
-				$rWorks = $rWorks || isset($rOnAir[md5($rSource)]) || (($rState[md5($rSource)]['status'] ?? '') === 'ok');
+				$rWorks = $rWorks || isset($rOnAir[SourceProber::key($rSource)]) || (($rState[SourceProber::key($rSource)]['status'] ?? '') === 'ok');
 				$rHave[SourceFinder::identity($rSource)] = true;
 			}
 			$rAfter = $rBefore;

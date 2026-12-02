@@ -35,7 +35,7 @@ final class ProviderImport {
 				}
 				$rHash = md5($rAcct['key']);
 				if (!isset($rOut[$rHash])) {
-					$rParts = parse_url($rSource);
+					$rParts = parse_url(SourceProber::normalize($rSource));
 					$rScheme = strtolower((string) ($rParts['scheme'] ?? 'http'));
 					$rOut[$rHash] = [
 						'key' => $rAcct['key'], 'host' => $rAcct['host'], 'scheme' => $rScheme,
@@ -172,7 +172,7 @@ final class ProviderImport {
 				continue;
 			}
 			$rWant[$rProvider['id']]['provider'] = $rProvider['name'];
-			$rWant[$rProvider['id']]['items'][md5($rItem['source'])] = ['id' => $rId, 'name' => $rItem['name']];
+			$rWant[$rProvider['id']]['items'][SourceProber::key($rItem['source'])] = ['id' => $rId, 'name' => $rItem['name']];
 		}
 		$rOut = [];
 		foreach ($rWant as $rProviderID => $rGroup) {

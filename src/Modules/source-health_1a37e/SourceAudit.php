@@ -61,7 +61,7 @@ final class SourceAudit {
 	 * @return list<array{hash:string, source:string, stream_id:int, account:?string, busy:bool}>
 	 */
 	public static function due(array $rSources, array $rState, array $rOnAir, int $rNow): array {
-		$rLive = array_flip(array_map(static fn (string $s): string => md5(trim($s)), $rOnAir));
+		$rLive = array_flip(array_map(static fn (string $s): string => SourceProber::key($s), $rOnAir));
 		$rBusy = self::busyAccounts($rOnAir);
 		$rDue = [];
 		foreach ($rSources as $rHash => $rItem) {
@@ -166,7 +166,7 @@ final class SourceAudit {
 	}
 
 	public static function checkable(string $rSource): bool {
-		return in_array(strtolower((string) parse_url(trim($rSource), PHP_URL_SCHEME)), ['http', 'https'], true);
+		return in_array(strtolower((string) parse_url(SourceProber::normalize($rSource), PHP_URL_SCHEME)), ['http', 'https'], true);
 	}
 
 	public static function host(string $rSource): string {
@@ -239,7 +239,7 @@ final class SourceAudit {
 		foreach (SourceHealthRepository::liveStreams() as $rStream) {
 			if ($rStream['id'] === $rStreamID) {
 				foreach ($rStream['sources'] as $rCandidate) {
-					if ($rCandidate !== '' && md5($rCandidate) === $rHash) {
+					if ($rCandidate !== '' && SourceProber::key($rCandidate) === $rHash) {
 						$rSource = $rCandidate;
 					}
 				}
@@ -302,7 +302,7 @@ final class SourceAudit {
 			return ['ok' => false, 'error' => 'curl is not available', 'ms' => null];
 		}
 		$rBody = '';
-		$ch = curl_init($rUrl);
+		$ch = curl_init(SourceProber::normalize($rUrl));
 		curl_setopt_array($ch, [
 			CURLOPT_FOLLOWLOCATION => true,
 			CURLOPT_MAXREDIRS      => 5,

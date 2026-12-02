@@ -40,8 +40,8 @@ final class SourceSnapshot {
 	 * @return array{ok:bool, key:string, at:int, why:string}
 	 */
 	public static function take(string $rUrl, int $rStreamID, string $rFfmpeg, int $rNow): array {
-		$rUrl = trim($rUrl);
-		$rKey = md5($rUrl);
+		$rKey = SourceProber::key($rUrl);
+		$rUrl = SourceProber::normalize($rUrl);   // golive:// is opened at the http(s) address it stands for
 		$rWhy = self::blocked($rUrl, $rStreamID, $rNow);
 		if ($rWhy !== null) {
 			return ['ok' => false, 'key' => $rKey, 'at' => 0, 'why' => $rWhy];
@@ -84,9 +84,9 @@ final class SourceSnapshot {
 		if (!in_array(strtolower((string) parse_url($rUrl, PHP_URL_SCHEME)), SourceProber::SCHEMES, true)) {
 			return 'only http(s) sources';
 		}
-		$rHash = md5($rUrl);
+		$rHash = SourceProber::key($rUrl);
 		$rOnAir = SourceHealthRepository::onAirSources();
-		if (in_array($rUrl, array_map('trim', $rOnAir), true)) {
+		if (in_array($rUrl, array_map([SourceProber::class, 'normalize'], $rOnAir), true)) {
 			return 'on air: see the stream\'s own picture';
 		}
 		if (in_array((string) (SourceHealthRepository::auditState()[$rHash]['status'] ?? ''), ['dead', 'down'], true)) {
@@ -118,7 +118,7 @@ final class SourceSnapshot {
 			return null;
 		}
 		foreach ((array) json_decode(SourceHealthRepository::raw((string) $rStream['stream_source']), true) as $rSource) {
-			if (is_string($rSource) && md5(trim($rSource)) === $rHash) {
+			if (is_string($rSource) && SourceProber::key($rSource) === $rHash) {
 				return trim($rSource);
 			}
 		}

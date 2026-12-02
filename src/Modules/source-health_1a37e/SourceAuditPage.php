@@ -47,7 +47,7 @@ final class SourceAuditPage {
 		$rState = SourceHealthRepository::auditState();
 		$rAccounts = SourceHealthRepository::accounts();
 		$rOnAir = SourceHealthRepository::onAirSources();
-		$rLive = array_flip(array_map(static fn (string $s): string => md5(trim($s)), $rOnAir));
+		$rLive = array_flip(array_map(static fn (string $s): string => SourceProber::key($s), $rOnAir));
 		$rBusy = [];
 		foreach ($rOnAir as $rSource) {
 			$rBusy[(string) SourceProber::accountKey($rSource)] = true;
@@ -62,7 +62,7 @@ final class SourceAuditPage {
 				if ($rSource === '') {
 					continue;
 				}
-				$rHash = md5($rSource);
+				$rHash = SourceProber::key($rSource);
 				$rAudit = $rState[$rHash] ?? null;
 				$rStatus = match (true) {
 					isset($rLive[$rHash])                                     => 'on_air',
@@ -158,7 +158,7 @@ final class SourceAuditPage {
 		// Sources.
 		$rHtml .= '<div class="d-flex align-items-center gap-2 mb-1"><h6 class="mb-0">Sources' . ($rWantHost !== '' ? ' on ' . $h($rWantHost) . ' <a class="small" href="' . $h($rLink($rWant)) . '">(all providers)</a>' : '')
 			. ' <small class="text-muted">' . count($rShown) . '</small></h6>';
-		$rRequeue = array_values(array_unique(array_map(static fn (array $r): string => md5($r['source']), array_filter($rShown, static fn (array $r): bool => in_array($r['status'], ['dead', 'down', 'ok'], true)))));
+		$rRequeue = array_values(array_unique(array_map(static fn (array $r): string => SourceProber::key($r['source']), array_filter($rShown, static fn (array $r): bool => in_array($r['status'], ['dead', 'down', 'ok'], true)))));
 		if ($rRequeue !== []) {
 			$rHtml .= '<button type="button" class="btn btn-sm btn-outline-primary ms-auto" id="sa-requeue" data-hashes="' . $h(json_encode($rRequeue)) . '" title="Put these sources at the front of the queue: the cron checks them within the next runs, a few per provider every five minutes">Recheck all shown (' . count($rRequeue) . ')</button>';
 		}
@@ -175,13 +175,13 @@ final class SourceAuditPage {
 			. '<th>Off since</th><th>Last seen up</th><th>Checked</th><th></th></tr></thead><tbody>';
 		$rChannels = ProviderImport::channelCheck(array_map(static fn (array $r): array => ['source' => $r['source'], 'name' => $r['stream']['name']], array_slice($rShown, 0, self::MAX_ROWS)));
 		foreach (array_slice($rShown, 0, self::MAX_ROWS) as $r) {
-			$rChannel = $rChannels[md5($r['source'])] ?? null;
+			$rChannel = $rChannels[SourceProber::key($r['source'])] ?? null;
 			$rAudit = $r['audit'];
 			[$rLabel, $rClass, $rTitle] = self::LABELS[$r['status']];
 			$rKind = $rAudit !== null && $rAudit['kind'] !== null ? (string) $rAudit['kind'] : null;
 			$rWhen = static fn (int $t): string => $t > 0 ? $h(date('Y-m-d H:i', $t)) . '<br><small class="text-muted">' . $h(SourceHealthTab::duration(max(0, $rNow - $t))) . ' ago</small>' : '<span class="text-muted">–</span>';
 			$rPickable = in_array($r['status'], ['dead', 'down'], true);
-			$rHtml .= '<tr><td>' . ($rPickable ? '<input type="checkbox" class="sa-pick" data-stream="' . (int) $r['stream']['id'] . '" data-hash="' . md5($r['source']) . '" data-status="' . $h($r['status']) . '">' : '') . '</td>'
+			$rHtml .= '<tr><td>' . ($rPickable ? '<input type="checkbox" class="sa-pick" data-stream="' . (int) $r['stream']['id'] . '" data-hash="' . SourceProber::key($r['source']) . '" data-status="' . $h($r['status']) . '">' : '') . '</td>'
 				. '<td><a href="./stream?id=' . (int) $r['stream']['id'] . '" target="_blank" rel="noopener">' . $h($r['stream']['name']) . '</a>'
 				. ' <a class="small text-muted" href="./source_health?id=' . (int) $r['stream']['id'] . '" target="_blank" rel="noopener" title="Source Health report">↗</a></td>'
 				. '<td class="text-center">' . ((int) $r['index'] + 1) . '<small class="text-muted">/' . count($r['stream']['sources']) . '</small></td>'
@@ -198,7 +198,7 @@ final class SourceAuditPage {
 				. '<td><small>' . ($rAudit !== null && (int) $rAudit['first_fail'] > 0 ? $rWhen((int) $rAudit['first_fail']) : '<span class="text-muted">–</span>') . '</small></td>'
 				. '<td><small>' . ($rAudit !== null ? $rWhen((int) $rAudit['last_ok']) : '<span class="text-muted">–</span>') . '</small></td>'
 				. '<td><small>' . ($rAudit !== null && (int) $rAudit['checked_at'] > 0 ? $rWhen((int) $rAudit['checked_at']) : ($rAudit !== null ? '<span class="text-muted">queued</span>' : '<span class="text-muted">–</span>')) . '</small></td>'
-				. '<td>' . (in_array($r['status'], ['on_air', 'skip'], true) ? '' : '<button type="button" class="btn btn-sm btn-outline-secondary sa-recheck" data-hash="' . md5($r['source']) . '" data-stream="' . (int) $r['stream']['id'] . '" title="Check this source now (same rules: not if its account has no connection to spare)">Recheck</button>') . '</td></tr>';
+				. '<td>' . (in_array($r['status'], ['on_air', 'skip'], true) ? '' : '<button type="button" class="btn btn-sm btn-outline-secondary sa-recheck" data-hash="' . SourceProber::key($r['source']) . '" data-stream="' . (int) $r['stream']['id'] . '" title="Check this source now (same rules: not if its account has no connection to spare)">Recheck</button>') . '</td></tr>';
 		}
 		$rHtml .= '</tbody></table></div>' . self::script() . self::actionScript();
 		if (count($rShown) > self::MAX_ROWS) {
@@ -310,7 +310,7 @@ JS;
 		foreach ($rRows as $r) {
 			$rID = (int) $r['stream']['id'];
 			$rByStream[$rID] ??= ['id' => $rID, 'name' => $r['stream']['name'], 'count' => count($r['stream']['sources']), 'sources' => [], 'all_sources' => $r['stream']['sources']];
-			$rByStream[$rID]['sources'][] = ['index' => (int) $r['index'], 'status' => $r['status'], 'host' => $r['host'], 'hash' => md5($r['source']), 'reason' => (string) ($r['audit']['reason'] ?? '')];
+			$rByStream[$rID]['sources'][] = ['index' => (int) $r['index'], 'status' => $r['status'], 'host' => $r['host'], 'hash' => SourceProber::key($r['source']), 'reason' => (string) ($r['audit']['reason'] ?? '')];
 		}
 		$rCounts = array_fill_keys(StreamHealth::LEVELS, 0);
 		foreach ($rByStream as &$rStream) {
@@ -396,7 +396,7 @@ JS;
 	private static function loops(array $rLoops, int $rNow): string {
 		$h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
 		$rStreams = array_column(SourceHealthRepository::liveStreams(), null, 'id');
-		$rLive = array_flip(array_map(static fn (string $s): string => md5(trim($s)), SourceHealthRepository::onAirSources()));
+		$rLive = array_flip(array_map(static fn (string $s): string => SourceProber::key($s), SourceHealthRepository::onAirSources()));
 		$rRows = [];
 		foreach ($rLoops as $rStreamID => $rList) {
 			$s = $rStreams[$rStreamID] ?? null;
@@ -405,7 +405,7 @@ JS;
 			}
 			foreach ($rList as $rHash => $l) {
 				foreach ($s['sources'] as $i => $rSource) {
-					if (md5($rSource) === $rHash) {
+					if (SourceProber::key($rSource) === $rHash) {
 						$rRows[] = ['stream' => $s, 'index' => $i, 'source' => $rSource, 'hash' => $rHash, 'on_air' => isset($rLive[$rHash])] + $l;
 					}
 				}
@@ -603,7 +603,7 @@ JS;
 				$rTag = $rProfile !== '' && $rProfile !== '?' ? ' <span class="badge bg-label-dark" title="profile group: A is the one the stream is watched with">' . $h($rProfile) . '</span>' : '';
 				// The place it had when the record was made; where it is now, if that changed (an applied record).
 				foreach ($rSources as $i => $rSource) {
-					if (md5($rSource) === $rHash) {
+					if (SourceProber::key($rSource) === $rHash) {
 						return '<strong>#' . ($rIndex + 1) . '</strong>' . $rTag . ($i !== $rIndex ? ' <span class="text-muted small">now #' . ($i + 1) . '</span>' : '') . ' <code class="small">' . $h(SourceHealthTab::mask($rSource)) . '</code>';
 					}
 				}

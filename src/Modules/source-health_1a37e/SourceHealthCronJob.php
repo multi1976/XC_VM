@@ -43,6 +43,11 @@ class SourceHealthCronJob implements CommandInterface {
 		// Source Audit: a light check of every source of every live stream, a few at a time.
 		SourceAudit::run(time());
 		SourceActions::prune(time());
+		// Since 0.9.2 a golive:// source is kept under its http(s) key: move once what was kept under the raw one.
+		if (SourceHealthRepository::setting('rekeyed') !== '0.9.2') {
+			SourceHealthRepository::rekey();
+			SourceHealthRepository::setSetting('rekeyed', '0.9.2');
+		}
 		// Loops: sources whose server pulls the same stream from this panel (resolved every 15 min).
 		LoopGuard::run(time());
 		// Old stream IDs: put the nginx include back if a panel update emptied custom.conf.

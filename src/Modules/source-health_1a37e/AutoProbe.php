@@ -81,9 +81,9 @@ final class AutoProbe {
 			$rSource = trim($c['source']);
 			$rKey = (string) SourceProber::accountKey($rSource);
 			if (count($rOut) >= $rMax || $rNow - $c['last'] < $c['every'] || isset($rLive[$rSource]) || isset($rTaken[$rKey])
-				|| !in_array(strtolower((string) parse_url($rSource, PHP_URL_SCHEME)), SourceProber::SCHEMES, true)
-				|| in_array((string) ($rAudit[md5($rSource)]['status'] ?? ''), ['dead', 'down'], true)
-				|| ($rLoops[$c['stream_id']][md5($rSource)]['kind'] ?? '') === 'loop'   // probing a loop measures the panel itself
+				|| !in_array(strtolower((string) parse_url(SourceProber::normalize($rSource), PHP_URL_SCHEME)), SourceProber::SCHEMES, true)
+				|| in_array((string) ($rAudit[SourceProber::key($rSource)]['status'] ?? ''), ['dead', 'down'], true)
+				|| ($rLoops[$c['stream_id']][SourceProber::key($rSource)]['kind'] ?? '') === 'loop'   // probing a loop measures the panel itself
 				|| (isset($rBusy[$rKey]) && !ProviderAccount::admits($rAccounts[md5($rKey)] ?? null, $rNow))
 				|| (!isset($rBusy[$rKey]) && isset($rBusyLogins[(string) SourceFinder::login($rSource)]))) {   // the same login on air through another domain
 				continue;
@@ -119,7 +119,7 @@ final class AutoProbe {
 			}
 			$rProfiles = isset($rWant[$rID]) || in_array($rID, $rWatched, true) ? AutoRank::profiles($rID) : [];
 			foreach ($rSources as $rSource) {
-				$rHash = md5($rSource);
+				$rHash = SourceProber::key($rSource);
 				if (isset($rSeen[$rID . ':' . $rHash])) {
 					continue;
 				}

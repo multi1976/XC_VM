@@ -120,7 +120,7 @@ final class SourceHealthRepository {
 			. '`audio_codec` = VALUES(`audio_codec`), `audio_rate` = VALUES(`audio_rate`), `audio_channels` = VALUES(`audio_channels`), '
 			. '`bitrate` = VALUES(`bitrate`), `last_seen` = VALUES(`last_seen`)',
 			$rStreamID,
-			md5($rSource),
+			SourceProber::key($rSource),
 			$rServerID,
 			mb_substr((string) $rFp['key'], 0, 190),
 			mb_substr((string) $rFp['label'], 0, 190),
@@ -261,7 +261,7 @@ final class SourceHealthRepository {
 		$rOut = [];
 		foreach (self::liveStreams() as $rRow) {
 			foreach ($rRow['sources'] as $rSource) {
-				$rOut[md5($rSource)] ??= ['source' => $rSource, 'stream_id' => (int) $rRow['id']];
+				$rOut[SourceProber::key($rSource)] ??= ['source' => $rSource, 'stream_id' => (int) $rRow['id']];
 			}
 		}
 		return $rOut;
@@ -373,7 +373,7 @@ final class SourceHealthRepository {
 	public static function saveProbe(int $rStreamID, string $rSource, array $rResult, int $rNow): void {
 		self::db()->query(
 			'INSERT INTO `source_health_probes` (`stream_id`, `source_hash`, `checked_at`, `kind`, `ok`, `open_ms`, `speed`, `label`, `error`) VALUES (?, ?, ?, \'probe\', ?, ?, ?, ?, ?)',
-			$rStreamID, md5($rSource), $rNow, $rResult['ok'] ? 1 : 0, $rResult['open_ms'], $rResult['speed'],
+			$rStreamID, SourceProber::key($rSource), $rNow, $rResult['ok'] ? 1 : 0, $rResult['open_ms'], $rResult['speed'],
 			mb_substr($rResult['label'], 0, 190), mb_substr($rResult['error'], 0, 250)
 		);
 	}
@@ -382,7 +382,7 @@ final class SourceHealthRepository {
 	public static function saveSkip(int $rStreamID, string $rSource, string $rReason, int $rNow): void {
 		self::db()->query(
 			'INSERT INTO `source_health_probes` (`stream_id`, `source_hash`, `checked_at`, `kind`, `ok`, `error`) VALUES (?, ?, ?, \'skip\', 0, ?)',
-			$rStreamID, md5($rSource), $rNow, mb_substr($rReason, 0, 250)
+			$rStreamID, SourceProber::key($rSource), $rNow, mb_substr($rReason, 0, 250)
 		);
 	}
 
@@ -446,7 +446,7 @@ final class SourceHealthRepository {
 		foreach (array_slice($rHosts, 0, 5) as $rHost) {
 			self::db()->query(
 				'INSERT INTO `source_health_hosts` (`stream_id`, `source_hash`, `host`, `last_seen`) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE `last_seen` = VALUES(`last_seen`)',
-				$rStreamID, md5($rSource), mb_substr(strtolower($rHost), 0, 190), $rNow
+				$rStreamID, SourceProber::key($rSource), mb_substr(strtolower($rHost), 0, 190), $rNow
 			);
 		}
 	}
@@ -463,5 +463,43 @@ final class SourceHealthRepository {
 	public static function pruneProbes(int $rNow): void {
 		self::db()->query('DELETE FROM `source_health_probes` WHERE `checked_at` < ?', $rNow - self::PROBE_TTL_SEC);
 		self::db()->query('DELETE FROM `source_health_hosts` WHERE `last_seen` < ?', $rNow - self::PROBE_TTL_SEC);
+	}
+
+	/**
+	 * Moves what was kept under a source's raw md5 to its key when the two
+	 * differ (a golive:// source recorded before 0.9.2): profile, probes,
+	 * redirect hosts, audit, loops and auto-rank records. Rows already under
+	 * the key win. Idempotent. @return int sources moved
+	 */
+	public static function rekey(): int {
+		$n = 0;
+		foreach (self::liveStreams() as $rStream) {
+			foreach ($rStream['sources'] as $rSource) {
+				$rOld = md5(trim($rSource));
+				$rNew = SourceProber::key($rSource);
+				if ($rOld === $rNew) {
+					continue;
+				}
+				foreach (['source_health_profiles', 'source_health_probes', 'source_health_hosts', 'source_health_loops'] as $rTable) {
+					self::db()->query('UPDATE IGNORE `' . $rTable . '` SET `source_hash` = ? WHERE `source_hash` = ? AND `stream_id` = ?', $rNew, $rOld, $rStream['id']);
+					self::db()->query('DELETE FROM `' . $rTable . '` WHERE `source_hash` = ? AND `stream_id` = ?', $rOld, $rStream['id']);
+				}
+				self::db()->query('UPDATE IGNORE `source_health_audit` SET `source_hash` = ? WHERE `source_hash` = ?', $rNew, $rOld);
+				self::db()->query('DELETE FROM `source_health_audit` WHERE `source_hash` = ?', $rOld);
+				self::db()->query('UPDATE `source_health_rank_decisions` SET `old_hash` = ? WHERE `old_hash` = ? AND `stream_id` = ?', $rNew, $rOld, $rStream['id']);
+				self::db()->query('UPDATE `source_health_rank_decisions` SET `new_hash` = ? WHERE `new_hash` = ? AND `stream_id` = ?', $rNew, $rOld, $rStream['id']);
+				self::db()->query('UPDATE `source_health_rank_state` SET `pending_hash` = ? WHERE `pending_hash` = ? AND `stream_id` = ?', $rNew, $rOld, $rStream['id']);
+				$n++;
+			}
+		}
+		return $n;
+	}
+
+	public static function setting(string $rName): string {
+		return (string) self::db()->fetchValue('SELECT `value` FROM `source_health_settings` WHERE `name` = ?', $rName);
+	}
+
+	public static function setSetting(string $rName, string $rValue): void {
+		self::db()->query('INSERT INTO `source_health_settings` (`name`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)', $rName, $rValue);
 	}
 }

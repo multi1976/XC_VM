@@ -34,7 +34,7 @@ final class SourceHealthTab {
 			$rDrops = [];
 			foreach ($rEvents as $rEvent) {
 				if (in_array($rEvent['action'], ['STREAM_FAILED', 'STREAM_START_FAIL'], true) && trim((string) $rEvent['source']) !== '') {
-					$rDrops[md5(trim((string) $rEvent['source']))][] = (int) $rEvent['date'];
+					$rDrops[SourceProber::key((string) $rEvent['source'])][] = (int) $rEvent['date'];
 				}
 			}
 			$rRows = SourceHealthCalculator::compute($rSources, $rEvents, $rFrom, $rNow, $rRunning, SourceHealthRepository::probeStats($rStreamID, $rFrom, $rDrops));
@@ -54,7 +54,7 @@ final class SourceHealthTab {
 		$rOpen = self::autoRankNote((int) $rStream['id'], $rSources) . '<p class="mb-2">' . ($rFullPage ? '' : '<a href="./source_health?id=' . (int) $rStream['id'] . '" target="_blank" rel="noopener">Open this report as a full page ↗</a> · ') . $rFind . '</p>';
 		$rLoops = LoopGuard::all()[$rStreamID] ?? [];
 		foreach ($rRows as &$rLoopRow) {
-			$rLoopRow['loop'] = $rLoops[md5(trim((string) $rLoopRow['source']))] ?? null;
+			$rLoopRow['loop'] = $rLoops[SourceProber::key((string) $rLoopRow['source'])] ?? null;
 			$rLoopRow['stream_id'] = $rStreamID;
 		}
 		unset($rLoopRow);
@@ -259,7 +259,7 @@ final class SourceHealthTab {
 		}
 		$rIndex = static function (string $rHash) use ($rSources): string {
 			foreach ($rSources as $i => $rSource) {
-				if (md5(trim((string) $rSource)) === $rHash) {
+				if (SourceProber::key((string) $rSource) === $rHash) {
 					return '#' . ($i + 1);
 				}
 			}
@@ -292,7 +292,7 @@ final class SourceHealthTab {
 	private static function table(array $rRows, array $rRecent, array $rProfiles, int $rFrom, int $rNow, array $rAccounts = [], array $rAccountInfo = []): string {
 		// Profiles: what each source showed on air, else what its latest probe read.
 		foreach ($rRows as &$rRow) {
-			$rOnAir = (string) ($rProfiles[md5($rRow['source'])]['label'] ?? '');
+			$rOnAir = (string) ($rProfiles[SourceProber::key($rRow['source'])]['label'] ?? '');
 			$rRow['profile'] = $rOnAir !== '' ? SourceHealthRepository::raw($rOnAir) : (string) ($rRow['probe']['label'] ?? '');
 		}
 		unset($rRow);
@@ -322,7 +322,7 @@ final class SourceHealthTab {
 			. '<th>Last failure</th></tr></thead><tbody>';
 
 		foreach ($rRows as $rRow) {
-			$rProfile = $rProfiles[md5($rRow['source'])] ?? null;
+			$rProfile = $rProfiles[SourceProber::key($rRow['source'])] ?? null;
 			$rGroup = $rGroups[(string) $rRow['profile']] ?? '';
 			$rMtbf = $rRow['incidents'] > 0 ? self::duration(intdiv((int) $rRow['uptime_sec'], (int) $rRow['incidents'])) : ($rRow['uptime_sec'] > 0 ? '&gt; ' . self::duration((int) $rRow['uptime_sec']) : '–');
 			$rProfileText = $rProfile !== null
@@ -334,7 +334,7 @@ final class SourceHealthTab {
 				. '<td><code title="' . $h(self::mask($rRow['source'])) . '">' . $h(self::mask($rRow['source'])) . '</code><br><small class="text-muted">' . $rProfileText . '</small>'
 					. self::accountNote($rRow, $rAccounts, $rAccountInfo)
 					. ' <button type="button" class="btn btn-sm py-0 px-1 btn-outline-secondary sa-snap" data-stream="' . (int) ($rRow['stream_id'] ?? 0) . '"'
-						. ($rRow['running'] ? ' data-live="1" title="A picture of the stream as it plays now, from its own segments on this server"' : ' data-hash="' . md5(trim((string) $rRow['source'])) . '" title="A picture of this source: does it carry this channel?"') . '>&#128247;</button><div class="sa-snap-out"></div>'
+						. ($rRow['running'] ? ' data-live="1" title="A picture of the stream as it plays now, from its own segments on this server"' : ' data-hash="' . SourceProber::key((string) $rRow['source']) . '" title="A picture of this source: does it carry this channel?"') . '>&#128247;</button><div class="sa-snap-out"></div>'
 					. (($rRow['loop'] ?? null) !== null ? '<br><span class="badge ' . ($rRow['loop']['kind'] === 'loop' ? 'bg-danger' : 'bg-label-warning') . ' text-wrap" title="' . $h(LoopGuard::describe($rRow['loop'])) . '">'
 						. ($rRow['loop']['kind'] === 'loop' ? 'loop: comes from this panel' : 'its server restreams this panel') . '</span>' : '') . '</td>'
 				. '<td class="text-center">' . self::scoreBadge($rRow['score'], (string) $rRow['confidence']) . '</td>'
