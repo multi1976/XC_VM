@@ -344,7 +344,7 @@ final class VodItemImporterRunTest extends TestCase {
         $this->assertSame(VodImportResultEvent::STATUS_IMPORTED, $this->results[0]->status);
         $this->db->query('SELECT `stream_display_name`, `series_no`, `notes` FROM `streams` WHERE `id` = ?;', $this->results[0]->streamId);
         $rRow = $this->db->get_row();
-        $this->assertSame(array('Les Psys - S01E02 - Le Divan', 5, 'Episode number matched by TMDb title: "Le Divan" (100%)'), array($rRow['stream_display_name'], (int) $rRow['series_no'], $rRow['notes']));
+        $this->assertSame(array('Les Psys - S01E02 - Le Divan', 5, 'Episode number matched by TMDb title: "Le Divan" (100%)' . "\n" . 'TMDb match: by name 100% #1399'), array($rRow['stream_display_name'], (int) $rRow['series_no'], $rRow['notes']));
         $this->db->query('SELECT `season_num`, `series_id`, `episode_num` FROM `streams_episodes` WHERE `stream_id` = ?;', $this->results[0]->streamId);
         $this->assertSame(array(1, 5, 2), array_map('intval', array_values($this->db->get_row())));
         $this->assertSame(array('searchTVShow' => 1, 'getSeason' => 1), $rAsked, "the episode's title and still come from the season the match fetched");

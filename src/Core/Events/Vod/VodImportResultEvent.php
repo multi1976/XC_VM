@@ -32,6 +32,11 @@ final class VodImportResultEvent {
 	 * @param int    $status   One of the STATUS_* constants.
 	 * @param int    $streamId The stream created (STATUS_IMPORTED) or kept (STATUS_DUPLICATE), else 0.
 	 * @param string $title    The entry's name from an M3U import, raw; '' for a folder scan.
+	 * @param string $matchBy  How its TMDb record was found: tag (an id in the name), provider
+	 *                         (the Xtream provider's id, title checked), name, metadata (the
+	 *                         file's title tag), none; '' when TMDb was off or not reached.
+	 * @param int|null $matchScore The title's similarity (%) for provider, name and metadata.
+	 * @param int|null $tmdbId The TMDb id it was matched to.
 	 */
 	public function __construct(
 		public readonly int $type,
@@ -40,6 +45,9 @@ final class VodImportResultEvent {
 		public readonly int $status,
 		public readonly int $streamId = 0,
 		public readonly string $title = '',
+		public readonly string $matchBy = '',
+		public readonly ?int $matchScore = null,
+		public readonly ?int $tmdbId = null,
 	) {
 	}
 }

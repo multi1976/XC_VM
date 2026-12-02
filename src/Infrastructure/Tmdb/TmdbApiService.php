@@ -165,6 +165,21 @@ class TmdbApiService {
 	}
 
 	/**
+	 * The TMDb ids of an IMDb id, with the panel's key: for the VOD import of a
+	 * name tagged {imdb-tt…}. Empty without a key or an answer.
+	 *
+	 * @param 'movie'|'series' $rType
+	 * @return list<int>
+	 */
+	public static function imdbToTmdb(string $rImdb, string $rType): array {
+		$rKey = SettingsManager::getString('tmdb_api_key');
+		if ($rKey === '' || !preg_match('/^tt\d{7,10}$/i', $rImdb)) {
+			return [];
+		}
+		return self::findImdb(strtolower($rImdb), $rType, $rKey);
+	}
+
+	/**
 	 * The TMDb ids of an IMDb id (TMDb's find endpoint): a movie's for a movie
 	 * search, a series' for a series search. The PHP client has no find, so one
 	 * HTTPS GET of our own.

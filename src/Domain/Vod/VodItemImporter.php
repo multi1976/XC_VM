@@ -2,6 +2,7 @@
 
 namespace XcVm\Domain\Vod;
 
+use XcVm\Core\Cache\FileCache;
 use XcVm\Core\Config\SettingsManager;
 use XcVm\Core\Database\QueryHelper;
 use XcVm\Core\Events\EventDispatcher;
@@ -299,6 +300,174 @@ class VodItemImporter {
 	 * @param string $rTitle
 	 * @return string
 	 */
+	/**
+	 * A TMDb or IMDb id written in a name, as Plex, Jellyfin, Emby, Radarr and
+	 * Sonarr name a library: "Shadow (2018) {tmdb-489925}", "[tmdbid-489925]",
+	 * "[tmdbid=489925]", "{imdb-tt6864046}", "[imdbid-tt6864046]". Only inside
+	 * brackets, so a title with a number is never read as an id.
+	 *
+	 * @return array{tmdb:?int,imdb:?string}
+	 */
+	public static function idTags(string $rName): array {
+		$rOut = ['tmdb' => null, 'imdb' => null];
+		if (preg_match('/[\[{]\s*(?:tmdb|tmdbid|themoviedb)\s*[-=:]\s*(\d{1,9})\s*[\]}]/i', $rName, $m)) {
+			$rOut['tmdb'] = (int) $m[1] ?: null;
+		}
+		if (preg_match('/[\[{]\s*(?:imdb|imdbid)\s*[-=:]\s*(tt\d{7,10})\s*[\]}]/i', $rName, $m)) {
+			$rOut['imdb'] = strtolower($m[1]);
+		}
+		return $rOut;
+	}
+
+	/** The name without its id tags (idTags()), for the search by name. */
+	public static function stripIdTags(string $rName): string {
+		$rName = preg_replace('/\s*[\[{]\s*(?:tmdb|tmdbid|themoviedb|imdb|imdbid|tvdb|tvdbid)\s*[-=:]\s*(?:tt)?\d{1,10}\s*[\]}]/i', '', $rName);
+		return trim((string) $rName);
+	}
+
+	/**
+	 * The names an item's id tags are looked for in: an M3U entry's title, else
+	 * the file's name and the two folders above it (a library names the
+	 * movie's or the series' folder: "Show (2011) {tmdb-1399}/Season 01/…").
+	 *
+	 * @return list<string>
+	 */
+	public static function idTagPlaces(array $rThreadData, string $rFile): array {
+		if (!empty($rThreadData['import'])) {
+			return [(string) ($rThreadData['title'] ?? '')];
+		}
+		$rDir = dirname($rFile);
+		return [pathinfo($rFile, PATHINFO_FILENAME), basename($rDir), basename(dirname($rDir))];
+	}
+
+	/** @var (callable(string): ?string)|null test seam: url => body */
+	private static $rProviderFetcher = null;
+
+	/** @param (callable(string): ?string)|null $rFetcher */
+	public static function useProviderFetcher(?callable $rFetcher): void {
+		self::$rProviderFetcher = $rFetcher;
+	}
+
+	/**
+	 * The TMDb id an Xtream provider gives a movie it serves: a movie URL of an
+	 * Xtream panel (http(s)://host/movie/user/pass/123.mp4) names the account
+	 * and the provider's id, and the provider's get_vod_info answers its
+	 * tmdb_id (or tmdb, or a TMDb link in kinopoisk_url). Null when the URL is
+	 * not one, the provider says nothing or does not answer. Kept 7 days (a
+	 * miss 1 day), so a re-import does not ask again.
+	 */
+	public static function providerTmdbId(string $rUrl): ?int {
+		if (!preg_match('~^(https?)://([^/\s?#]+)/movie/([^/\s?#]+)/([^/\s?#]+)/(\d{1,12})\.[A-Za-z0-9]{1,5}(?:[?#].*)?$~', $rUrl, $m)) {
+			return null;
+		}
+		[, $rScheme, $rHost, $rUser, $rPass, $rID] = $m;
+		$rCache = new FileCache(WATCH_TMP_PATH);
+		$rKey = 'provider_tmdb_' . md5(strtolower($rHost) . '|' . $rUser . '|' . $rID);
+		$rKnown = $rCache->get($rKey);
+		if (is_array($rKnown) && time() - (int) ($rKnown['at'] ?? 0) < ((int) ($rKnown['id'] ?? 0) > 0 ? 7 * 86400 : 86400)) {
+			return (int) $rKnown['id'] > 0 ? (int) $rKnown['id'] : null;
+		}
+		$rApi = $rScheme . '://' . $rHost . '/player_api.php?username=' . rawurlencode(rawurldecode($rUser)) . '&password=' . rawurlencode(rawurldecode($rPass)) . '&action=get_vod_info&vod_id=' . $rID;
+		if (self::$rProviderFetcher !== null) {
+			$rBody = (self::$rProviderFetcher)($rApi);
+		} else {
+			$ch = curl_init($rApi);
+			curl_setopt_array($ch, [
+				CURLOPT_RETURNTRANSFER => true,
+				CURLOPT_CONNECTTIMEOUT => 4,
+				CURLOPT_TIMEOUT => 8,
+				CURLOPT_FOLLOWLOCATION => false,
+				CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+				CURLOPT_USERAGENT => 'VLC/3.0.20 LibVLC/3.0.20',
+			]);
+			$rBody = curl_exec($ch);
+			$rCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+			curl_close($ch);
+			if ($rCode !== 200) {
+				$rBody = null;
+			}
+		}
+		$rInfo = is_string($rBody) ? (json_decode($rBody, true)['info'] ?? null) : null;
+		$rTmdb = 0;
+		if (is_array($rInfo)) {
+			foreach (['tmdb_id', 'tmdb'] as $rField) {
+				if (is_scalar($rInfo[$rField] ?? null) && preg_match('/^\s*(\d{1,9})\s*$/', (string) $rInfo[$rField], $mm)) {
+					$rTmdb = (int) $mm[1];
+					break;
+				}
+			}
+			if ($rTmdb === 0 && is_string($rInfo['kinopoisk_url'] ?? null) && preg_match('~themoviedb\.org/movie/(\d{1,9})~', $rInfo['kinopoisk_url'], $mm)) {
+				$rTmdb = (int) $mm[1];
+			}
+		}
+		if (is_string($rBody)) {
+			// A provider that could not be reached is asked again next time.
+			$rCache->set($rKey, ['at' => time(), 'id' => $rTmdb]);
+		}
+		return $rTmdb > 0 ? $rTmdb : null;
+	}
+
+	/** A name without a leading language or country tag ("EN - …", "|AL| …", "[IT] …"); null when it has none. */
+	public static function withoutLanguageTag(string $rName): ?string {
+		return preg_match('/^\s*(?:[\[(|]\s*[A-Z]{2,4}\s*[\])|]|[A-Z]{2,4}\s*[-:|])\s*[-:|]?\s*(.{3,})$/u', $rName, $m) ? $m[1] : null;
+	}
+
+	/**
+	 * How well a TMDb record's title fits a parsed title (%): the best of its
+	 * title and original title, as findBestTmdbMatch() compares them.
+	 */
+	public static function titleScore($rRecord, string $rTitle, bool $rMovie): float {
+		// A provider's name often leads with its language or country tag
+		// ("EN - …", "|AL| …", "[IT] …"): it is compared without it too.
+		$rTitles = array_filter([$rTitle, self::withoutLanguageTag($rTitle)]);
+		$rBest = 0.0;
+		foreach (array_filter([$rRecord->get($rMovie ? 'title' : 'name'), $rRecord->get($rMovie ? 'original_title' : 'original_name')]) as $rName) {
+			foreach ($rTitles as $rOne) {
+				if (self::parseTitle($rName) === self::parseTitle($rOne)) {
+					return 100.0;
+				}
+				similar_text(self::parseTitle($rOne), self::parseTitle((string) $rName), $p);
+				$rBest = max($rBest, (float) $p);
+			}
+		}
+		return $rBest;
+	}
+
+	/**
+	 * The TMDb record an id names, for a movie or a series import; null when
+	 * TMDb has none (an id of the other kind, or a deleted one).
+	 */
+	private static function recordById($rTMDB, string $rType, ?int $rTmdbID, ?string $rImdb) {
+		if ($rTmdbID === null && $rImdb !== null) {
+			$rIDs = TmdbApiService::imdbToTmdb($rImdb, $rType === 'movie' ? 'movie' : 'series');
+			$rTmdbID = $rIDs[0] ?? null;
+		}
+		if ($rTmdbID === null) {
+			return null;
+		}
+		try {
+			$rRecord = $rType === 'movie' ? $rTMDB->getMovie($rTmdbID) : $rTMDB->getTVShow($rTmdbID);
+		} catch (\Throwable $e) {
+			return null;
+		}
+		return (is_object($rRecord) && (int) $rRecord->get('id') > 0) ? $rRecord : null;
+	}
+
+	/**
+	 * The line an import writes in the item's Notes about how its TMDb record
+	 * was found, read back by the import review.
+	 */
+	public static function matchNote(string $rBy, ?float $rScore, ?int $rTmdbID): string {
+		$rID = $rTmdbID ? ' #' . $rTmdbID : '';
+		return match ($rBy) {
+			'tag' => 'TMDb match: id in the name' . $rID,
+			'provider' => 'TMDb match: provider id' . $rID . ', title ' . (int) round((float) $rScore) . '%',
+			'metadata' => 'TMDb match: file title tag ' . (int) round((float) $rScore) . '%' . $rID,
+			'name' => 'TMDb match: by name ' . (int) round((float) $rScore) . '%' . $rID,
+			default => 'TMDb match: none',
+		};
+	}
+
 	public static function parseTitle($rTitle) {
 		// Normalize separators: dash, underscore AND dot → space, so titles
 		// like "9-1-1" and abbreviations like "S.W.A.T." match regardless of
@@ -493,8 +662,12 @@ class VodItemImporter {
 	 * @param int $rStreamID
 	 */
 	private static function reportResult($rThreadData, $rThreadType, $rFile, $rStatus, $rStreamID = 0) {
-		EventDispatcher::dispatch(new VodImportResultEvent((int) $rThreadType, (int) SERVER_ID, (string) $rFile, (int) $rStatus, (int) $rStreamID, (string) ($rThreadData['title'] ?? '')));
+		$rInfo = self::$rMatchInfo ?? [];
+		EventDispatcher::dispatch(new VodImportResultEvent((int) $rThreadType, (int) SERVER_ID, (string) $rFile, (int) $rStatus, (int) $rStreamID, (string) ($rThreadData['title'] ?? ''), (string) ($rInfo['by'] ?? ''), $rInfo['score'] ?? null, $rInfo['tmdb_id'] ?? null));
 	}
+
+	/** @var array{by:string,score:?int,tmdb_id:?int}|null How this item's TMDb record was found (run()). */
+	private static ?array $rMatchInfo = null;
 
 	/**
 	 * Shared "upgrade in place" logic: if the new file isn't better than the already
@@ -712,10 +885,10 @@ class VodItemImporter {
 	 * @param int|null $rYear
 	 * @return object|null
 	 */
-	public static function findTmdbMatch($rTMDB, array $rThreadData, array $rSettings, $rTitle, $rAltTitle, $rYear) {
+	public static function findTmdbMatch($rTMDB, array $rThreadData, array $rSettings, $rTitle, $rAltTitle, $rYear, &$rScore = null) {
 		$rYear = $rYear ? intval($rYear) : null;
 		foreach (self::titleCandidates((string) $rTitle, $rYear !== null) as $rIndex => $rCandidate) {
-			$rMatch = self::findBestTmdbMatch($rTMDB, $rThreadData, $rSettings, $rCandidate, $rIndex === 0 ? $rAltTitle : null, $rYear, $rIndex > 0);
+			$rMatch = self::findBestTmdbMatch($rTMDB, $rThreadData, $rSettings, $rCandidate, $rIndex === 0 ? $rAltTitle : null, $rYear, $rIndex > 0, $rScore);
 			if ($rMatch) {
 				return $rMatch;
 			}
@@ -739,9 +912,11 @@ class VodItemImporter {
 	 * @param string|null $rAltTitle
 	 * @param int|null $rYear
 	 * @param bool $rYearRequired No retry without the year.
+	 * @param float|null $rScore Set to the chosen record's title similarity (%).
 	 * @return object|null The Movie/TVShow object with the highest similarity percentage, or null.
 	 */
-	public static function findBestTmdbMatch($rTMDB, array $rThreadData, array $rSettings, $rTitle, $rAltTitle, $rYear, bool $rYearRequired = false) {
+	public static function findBestTmdbMatch($rTMDB, array $rThreadData, array $rSettings, $rTitle, $rAltTitle, $rYear, bool $rYearRequired = false, &$rScore = null) {
+		$rScore = null;
 		$rMatches = [];
 		$rSearchYear = $rYear;
 		foreach (range(0, 1) as $rIgnoreYear) {
@@ -854,6 +1029,7 @@ class VodItemImporter {
 				return ($rMatches['percentage'] == $rMax ? $rMatches['data'] : null);
 			}, $rMatches));
 			list($rMatch) = array_values($rKeys);
+			$rScore = (float) $rMax;
 			return $rMatch;
 		}
 		return null;
@@ -1432,6 +1608,7 @@ class VodItemImporter {
 	 * @param object|null $rTMDB    TMDB client; built from the settings when null (tests pass a fake).
 	 */
 	public static function run($rThreadData = null, $rTimeout = 60, $rTMDB = null) {
+		self::$rMatchInfo = null;
 		if (!is_array($rThreadData)) {
 			echo "vod_import_item: invalid thread data\n";
 			return;
@@ -1542,12 +1719,39 @@ class VodItemImporter {
 					}
 					$rMetaMatch = false;
 				}
+				// An id in the name (a library named for Plex/Jellyfin: {tmdb-…},
+				// {imdb-tt…}) names the record: no search by name.
+				$rMatchBy = null;
+				$rMatchScore = null;
+				$rProviderID = null;
+				if (!$rThreadData['disable_tmdb']) {
+					foreach (self::idTagPlaces($rThreadData, (string) $rFile) as $rPlace) {
+						$rTag = self::idTags($rPlace);
+						if ($rTag['tmdb'] !== null || $rTag['imdb'] !== null) {
+							$rTagged = self::recordById($rTMDB, (string) $rThreadData['type'], $rTag['tmdb'], $rTag['imdb']);
+							if ($rTagged) {
+								$rMatch = $rTagged;
+								$rMatchBy = 'tag';
+								echo 'Matched by the id in the name: TMDb ' . $rTagged->get('id') . "\n";
+							} else {
+								echo 'The id in the name is not a TMDb ' . $rThreadData['type'] . ": searching by name\n";
+							}
+							break;
+						}
+					}
+					// A movie from an Xtream provider: the provider's own TMDb id,
+					// checked against the title below before it is taken.
+					if (!$rMatch && $rThreadData['type'] == 'movie' && !empty($rThreadData['import'])) {
+						$rProviderID = self::providerTmdbId((string) $rFile);
+					}
+				}
 				foreach ($rPaths as $rIndex => $rFilename) {
 					// An import is matched on its title (an M3U entry's: its URL names
 					// nothing). The fallback, its folder's name, is tried as it is.
 					if ($rThreadData['import'] && $rIndex === 0) {
 						$rFilename = $rThreadData['title'];
 					}
+					$rFilename = self::stripIdTags((string) $rFilename);
 					echo 'Scanning: ' . $rFilename . "\n";
 					$rTitle = null;
 					$rAltTitle = null;
@@ -1596,10 +1800,36 @@ class VodItemImporter {
 							}
 							echo 'Title: ' . $rTitle . "\n";
 							$rTriedTitles[] = $rTitle;
-							if (!$rThreadData['disable_tmdb']) {
-								$rFoundMatch = self::findTmdbMatch($rTMDB, $rThreadData, $rSettings, $rTitle, $rAltTitle, $rYear);
+							if (!$rThreadData['disable_tmdb'] && !$rMatch && $rProviderID !== null) {
+								// Asked once: a provider's id is taken only when its title (and year,
+								// both known) fit the name; providers get some ids wrong.
+								$rProvided = self::recordById($rTMDB, 'movie', $rProviderID, null);
+								$rProviderID = null;
+								if ($rProvided) {
+									$rScoreP = self::titleScore($rProvided, (string) $rTitle, true);
+									// The entry's name without the provider's language tag, parsed the same way.
+									$rUntagged = self::withoutLanguageTag(self::stripIdTags((string) ($rThreadData['title'] ?? '')));
+									if ($rUntagged !== null) {
+										$rUntaggedTitle = self::releaseTitle(self::parserelease($rUntagged, $rSettings['parse_type'])) ?: $rUntagged;
+										$rScoreP = max($rScoreP, self::titleScore($rProvided, (string) $rUntaggedTitle, true));
+									}
+									$rYearP = intval(substr((string) $rProvided->get('release_date'), 0, 4));
+									if ($rScoreP >= (float) ($rSettings['percentage_match'] ?? 80) && (!$rYear || !$rYearP || abs($rYearP - (int) $rYear) <= 1)) {
+										$rMatch = $rProvided;
+										$rMatchBy = 'provider';
+										$rMatchScore = $rScoreP;
+										echo 'Matched by the provider\'s TMDb id: ' . $rProvided->get('id') . ' (' . intval($rScoreP) . "%)\n";
+									} else {
+										echo 'The provider\'s TMDb id ' . $rProvided->get('id') . ' does not fit the title (' . intval($rScoreP) . "%): searching by name\n";
+									}
+								}
+							}
+							if (!$rThreadData['disable_tmdb'] && !$rMatch) {
+								$rFoundMatch = self::findTmdbMatch($rTMDB, $rThreadData, $rSettings, $rTitle, $rAltTitle, $rYear, $rFoundScore);
 								if ($rFoundMatch) {
 									$rMatch = $rFoundMatch;
+									$rMatchBy = $rMetaMatch ? 'metadata' : 'name';
+									$rMatchScore = $rFoundScore;
 								}
 							}
 							if ($rMatch) {
@@ -1613,7 +1843,11 @@ class VodItemImporter {
 							// name does not give is not guessed.
 							if (!empty($rSettings['tmdb_episode_by_title']) && !$rThreadData['disable_tmdb'] && isset($rRelease) && $rTitle && is_int($rReleaseSeason) && $rReleaseSeason > 0 && $rReleaseEpisode === null) {
 								$rEpisodeTitle = self::releaseEpisodeTitle($rRelease, $rFilename, $rReleaseSeason);
-								$rShow = $rEpisodeTitle !== null ? self::findTmdbMatch($rTMDB, $rThreadData, $rSettings, $rTitle, $rAltTitle, $rYear) : null;
+								$rShow = $rEpisodeTitle !== null ? ($rMatch ?: self::findTmdbMatch($rTMDB, $rThreadData, $rSettings, $rTitle, $rAltTitle, $rYear, $rFoundScore)) : null;
+								if ($rShow && !$rMatchBy) {
+									$rMatchBy = 'name';
+									$rMatchScore = $rFoundScore ?? null;
+								}
 								if ($rShow) {
 									$rEpisodeTitles = array_column(self::seasonEpisodes($rTMDB, $rShow->get('id'), $rReleaseSeason, $rLanguage), 'name', 'episode_number');
 									$rReleaseEpisode = self::matchEpisodeByTitle($rEpisodeTitle, $rEpisodeTitles, $rScore);
@@ -1638,6 +1872,9 @@ class VodItemImporter {
 				$rSeries = self::localSeriesFor($rMatch, $rThreadData, $rTriedTitles, $rYear, $rReleaseSeason, $rReleaseEpisode);
 				if (!$rMatch && !$rSeries && !$rThreadData['ignore_no_match']) {
 					echo 'No match!' . "\n";
+					if (!$rThreadData['disable_tmdb']) {
+						self::$rMatchInfo = ['by' => 'none', 'score' => null, 'tmdb_id' => null];
+					}
 					self::reportResult($rThreadData, $rThreadType, $rFile, VodImportResultEvent::STATUS_NO_MATCH);
 					return;
 				}
@@ -1684,6 +1921,13 @@ class VodItemImporter {
 						}
 						self::applyCommonStreamSettings($rImportArray, $rThreadData);
 						$rImportArray['tmdb_language'] = $rLanguage;
+					}
+					// How the record was found, in the item's Notes (the import review
+					// reads it) and in the import's result.
+					if (!$rThreadData['disable_tmdb']) {
+						$rMatchTmdb = $rMatch ? (int) $rMatch->get('id') : null;
+						self::$rMatchInfo = ['by' => $rMatch ? ($rMatchBy ?? 'name') : 'none', 'score' => $rMatchScore !== null ? (int) round($rMatchScore) : null, 'tmdb_id' => $rMatchTmdb];
+						$rImportArray['notes'] = trim(trim((string) ($rImportArray['notes'] ?? '')) . "\n" . self::matchNote(self::$rMatchInfo['by'], $rMatchScore, $rMatchTmdb));
 					}
 					self::persistImport($rThreadData, $rThreadType, $rFile, $rMatch, $rSeries ?? null, $rReleaseSeason, $rReleaseEpisode, $rImportArray, $rCategoryIDs, $rBouquetIDs);
 				} catch (VodItemImportHalt) {
