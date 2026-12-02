@@ -12,6 +12,7 @@ use XcVm\Core\Util\StreamUtils;
 use XcVm\Domain\Server\ServerRepository;
 use XcVm\Domain\Stream\StreamRepository;
 use XcVm\Domain\Stream\ProviderService;
+use XcVm\Domain\Stream\SourceOnAir;
 use XcVm\Domain\Stream\SourcePreview;
 use XcVm\Streaming\Codec\FfmpegPaths;
 
@@ -163,6 +164,17 @@ class StreamToolsAjaxController extends BaseAjaxController {
 		}
 
 		$this->json($rReturn, JSON_PARTIAL_OUTPUT_ON_ERROR);
+	}
+
+	/**
+	 * `api?action=source_onair&id=` — which source each server of a live stream
+	 * is using, for the "On air" mark in Edit Stream (polled while it is open).
+	 */
+	public function sourceOnAir(): never {
+		$this->requireXhr();
+		$this->gate('adv', 'edit_stream');
+		$rID = intval(RequestManager::get('id', 0));
+		$this->json(['ok' => $rID > 0, 'servers' => $rID > 0 ? SourceOnAir::forStream($rID) : []]);
 	}
 
 	/**

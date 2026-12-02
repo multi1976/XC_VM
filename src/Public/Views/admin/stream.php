@@ -148,6 +148,15 @@ $rTitle = $rIsEdit ? $rStream['stream_display_name'] : ($rIsImport ? 'Import Str
 
                 <?php if (!$rIsImport): ?>
                     <div class="tab-pane fade" id="tab-sources" role="tabpanel">
+                        <style>
+                            /* The source each server is using (source_onair): a green input and a mark under it. */
+                            #sources-list .src-onair:empty { display: none; }
+                            #sources-list .src-onair { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .3rem; }
+                            #sources-list .src-onair .badge { display: inline-flex; align-items: center; gap: .35rem; font-weight: 600; }
+                            #sources-list .src-onair .dot { width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+                            #sources-list .src-live .src-input { border-color: var(--bs-success); background-color: rgba(var(--bs-success-rgb), .07); }
+                            #sources-list .src-starting .src-input { border-color: var(--bs-warning); }
+                        </style>
                         <div id="sources-list">
                             <?php foreach ($rSources as $rSource): ?>
                                 <div class="source-row mb-2">
@@ -158,6 +167,7 @@ $rTitle = $rIsEdit ? $rStream['stream_display_name'] : ($rIsImport ? 'Import Str
                                         <button class="btn btn-label-info btn-src-check" type="button" title="<?= htmlspecialchars((string) ($language::get('check_source') ?: 'Check this source: codecs and a picture of what it shows'), ENT_QUOTES); ?>"><i class="icon-base ti tabler-eye"></i></button>
                                         <button class="btn btn-label-danger btn-src-remove" type="button"><i class="icon-base ti tabler-x"></i></button>
                                     </div>
+                                    <div class="src-onair"></div>
                                     <div class="src-info small text-body-secondary mt-1"></div>
                                 </div>
                             <?php endforeach; ?>
@@ -884,6 +894,89 @@ LayoutRenderer::renderFooter('admin');
                 }
             });
         }
+        // ---- the source each server is using (On air / Starting / Last used) ----
+        // streams_servers.current_source is the source entry as written in the
+        // list, so a row matches by its text; golive://… also matches the http://
+        // form, in case the scheme was changed since the start. Polled every 15 s
+        // while the page is open and visible, so a failover moves the mark.
+        <?php if ($rIsEdit && !$rIsImport): ?>
+        (function() {
+            var streamID = <?= (int) $rStream['id']; ?>;
+            var labels = {
+                on_air: ['success', <?= json_encode((string) ($language::get('source_on_air') ?: 'On air'), JSON_HEX_TAG | JSON_HEX_AMP); ?>],
+                starting: ['warning', <?= json_encode((string) ($language::get('source_starting') ?: 'Starting'), JSON_HEX_TAG | JSON_HEX_AMP); ?>],
+                last_used: ['secondary', <?= json_encode((string) ($language::get('source_last_used') ?: 'Last used'), JSON_HEX_TAG | JSON_HEX_AMP); ?>]
+            };
+            var rank = {on_air: 3, starting: 2, last_used: 1};
+            function norm(u) {
+                u = String(u || '').trim().replace(/^golives:\/\//i, 'https://').replace(/^golive:\/\//i, 'http://');
+                var m = /^([a-z][a-z0-9+.-]*:\/\/)([^\/?#]*)(.*)$/i.exec(u);
+                if (m) {
+                    var scheme = m[1].toLowerCase(), host = m[2].toLowerCase();
+                    host = host.replace(scheme === 'http://' ? /:80$/ : (scheme === 'https://' ? /:443$/ : /$^/), '');
+                    u = scheme + host + m[3];
+                }
+                return u.replace(/\/+$/, '');
+            }
+            function rowFor(src) {
+                var rows = Array.prototype.slice.call(list.querySelectorAll('.source-row'));
+                var exact = rows.filter(function(r) { return r.querySelector('.src-input').value.trim() === src.trim(); })[0];
+                if (exact) {
+                    return exact;
+                }
+                var n = norm(src);
+                return rows.filter(function(r) { return n !== '' && norm(r.querySelector('.src-input').value) === n; })[0] || null;
+            }
+            function paint(servers) {
+                list.querySelectorAll('.source-row').forEach(function(r) {
+                    r.classList.remove('src-live', 'src-starting', 'src-last');
+                    r.querySelector('.src-onair').innerHTML = '';
+                    delete r.dataset.onair;
+                });
+                var named = servers.length > 1;
+                servers.forEach(function(s) {
+                    var row = rowFor(s.source), l = labels[s.state];
+                    if (!row || !l) {
+                        return;
+                    }
+                    var badge = document.createElement('span');
+                    badge.className = 'badge rounded-pill bg-label-' + l[0];
+                    var dot = document.createElement('span');
+                    dot.className = 'dot';
+                    badge.appendChild(dot);
+                    badge.appendChild(document.createTextNode(named ? l[1] + ': ' + s.server : l[1]));
+                    row.querySelector('.src-onair').appendChild(badge);
+                    if ((rank[s.state] || 0) > (rank[row.dataset.onair] || 0)) {
+                        row.dataset.onair = s.state;
+                    }
+                });
+                list.querySelectorAll('.source-row').forEach(function(r) {
+                    var st = r.dataset.onair;
+                    if (st) {
+                        r.classList.add(st === 'on_air' ? 'src-live' : (st === 'starting' ? 'src-starting' : 'src-last'));
+                    }
+                });
+            }
+            var last = [];
+            function poll() {
+                if (document.hidden) {
+                    return;
+                }
+                $.ajax({url: './api?action=source_onair&id=' + streamID, dataType: 'json', timeout: 10000}).done(function(r) {
+                    if (r && r.ok) {
+                        last = r.servers || [];
+                        paint(last);
+                    }
+                });
+            }
+            // A row moved, added or edited keeps its mark: repaint from the last answer.
+            list.addEventListener('click', function() { setTimeout(function() { paint(last); }, 0); });
+            list.addEventListener('input', function() { paint(last); });
+            poll();
+            setInterval(poll, 15000);
+            document.addEventListener('visibilitychange', poll);
+        })();
+        <?php endif; ?>
         window.addStream = function(url, keepOpen) {
             var rows = list.querySelectorAll('.source-row'),
                 last = rows[rows.length - 1];
@@ -891,6 +984,8 @@ LayoutRenderer::renderFooter('admin');
                 var clone = rows[0].cloneNode(true);
                 clone.querySelector('.src-input').value = '';
                 clone.querySelector('.src-info').innerHTML = '';
+                clone.querySelector('.src-onair').innerHTML = '';
+                clone.classList.remove('src-live', 'src-starting', 'src-last');
                 list.appendChild(clone);
                 last = clone;
             }
