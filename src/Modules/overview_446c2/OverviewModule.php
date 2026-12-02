@@ -23,12 +23,13 @@ class OverviewModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.1.0';
+		return '0.2.0';
 	}
 
 	public function registerRoutes(Router $router): void {
 		$router->get('overview', [OverviewController::class, 'page'], ['permission' => static fn (): bool => Authorization::check('adv', 'index')]);
 		$router->api('overview_data', [OverviewController::class, 'data']);
+		$router->api('overview_library', [OverviewController::class, 'library']);
 	}
 
 	public function registerNavbar(NavbarRegistry $registry): void {

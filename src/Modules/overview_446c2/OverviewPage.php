@@ -11,7 +11,9 @@ namespace XcVm\Module\Overview;
  *   chart and the tiles' lines;
  * - `api?action=overview_data` every minute: checks, notices, lines, channel
  *   health, countries;
- * - `api?action=stream_events&latest=1` every 15 s: the event list.
+ * - `api?action=stream_events&latest=1` every 15 s: the event list;
+ * - `api?action=overview_library` every 10 minutes: most watched channels,
+ *   movies and series, and TMDb's trending titles.
  *
  * Polling stops while the tab is hidden. Built on the panel's own card and
  * badge classes, so it follows the light and the dark theme.
@@ -59,7 +61,7 @@ final class OverviewPage {
 		if (!empty($rCan['restart'])) {
 			$rActions .= '<button type="button" class="btn btn-primary" id="ov-restart" disabled>Restart down streams</button>';
 		}
-		$rJson = json_encode(['user' => $rCfg['user'], 'servers' => $rCfg['servers'], 'events' => !empty($rCan['events'])], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+		$rJson = json_encode(['user' => $rCfg['user'], 'servers' => $rCfg['servers'], 'events' => !empty($rCan['events']), 'links' => ['streams' => !empty($rCan['streams']), 'movies' => !empty($rCan['movies']), 'series' => !empty($rCan['series'])]], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 
 		return '<div id="ov">' . self::style()
 			. '<section class="ov-head">'
@@ -119,6 +121,13 @@ final class OverviewPage {
 			. '<div class="table-responsive"><table class="table table-sm mb-0 ov-events"><thead><tr><th>Time</th><th>Event</th><th>Channel</th><th>Server</th></tr></thead><tbody id="ov-events"><tr><td colspan="4" class="text-body-secondary">Loading…</td></tr></tbody></table></div>'
 			. '</div></div>'
 			. '</section>'
+			. '<section class="ov-col" aria-label="Library">'
+			. '<div class="ov-title"><h5 class="mb-0">Library</h5><span class="small text-body-secondary">refresh every 10 min</span></div>'
+			. '<div class="ov-row">'
+			. '<div class="card"><div class="card-body ov-col"><div class="ov-title"><h5 class="mb-0">Most watched channels</h5>' . '<div class="btn-group btn-group-sm" role="group" aria-label="Show"><button type="button" class="btn btn-primary" data-ov-chan="now">Now</button><button type="button" class="btn btn-outline-secondary" data-ov-chan="week">7 days</button></div>' . '</div><ol class="ov-rank" id="ov-lib-chan"><li class="text-body-secondary">Loading…</li></ol></div></div>'
+			. '<div class="card"><div class="card-body ov-col"><div class="ov-title"><h5 class="mb-0">Watched this week</h5>' . '<div class="btn-group btn-group-sm" role="group" aria-label="Show"><button type="button" class="btn btn-primary" data-ov-vod="movies">Movies</button><button type="button" class="btn btn-outline-secondary" data-ov-vod="series">Series</button></div>' . '</div><ol class="ov-rank" id="ov-lib-vod"><li class="text-body-secondary">Loading…</li></ol></div></div>'
+			. '<div class="card"><div class="card-body ov-col"><div class="ov-title"><h5 class="mb-0">Trending on TMDb</h5>' . '<div class="btn-group btn-group-sm" role="group" aria-label="Show"><button type="button" class="btn btn-primary" data-ov-trend="movies">Movies</button><button type="button" class="btn btn-outline-secondary" data-ov-trend="series">Series</button></div>' . '</div><ol class="ov-rank" id="ov-lib-trend"><li class="text-body-secondary">Loading…</li></ol><div class="small text-body-secondary" id="ov-lib-trend-note"></div></div></div>'
+			. '</div></section>'
 			. '</div>'
 			. '<script>window.XC_OVERVIEW=' . $rJson . ';</script>'
 			. '<script>' . self::script() . '</script>';
@@ -192,6 +201,13 @@ final class OverviewPage {
 #ov .ov-country .ov-track div{height:8px;background:#6c5dba}
 #ov .ov-country b{width:2.5rem;text-align:right;font-variant-numeric:tabular-nums}
 #ov .ov-events td{vertical-align:middle;white-space:nowrap}
+#ov .ov-rank{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.15rem;counter-reset:ov}
+#ov .ov-rank li.r{display:flex;align-items:center;gap:.6rem;padding:.4rem .2rem;border-bottom:1px solid var(--bs-border-color-translucent);counter-increment:ov}
+#ov .ov-rank li.r:last-child{border-bottom:0}
+#ov .ov-rank li.r::before{content:counter(ov);width:1.4rem;flex:none;text-align:right;color:var(--bs-secondary-color);font-variant-numeric:tabular-nums;font-size:.85rem}
+#ov .ov-rank .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ov .ov-rank .m{flex:none;font-variant-numeric:tabular-nums;color:var(--bs-secondary-color);font-size:.85rem}
+#ov .ov-rank .b{flex:none;width:5.6rem;text-align:right}
 #ov .ov-events td:nth-child(3){white-space:normal}
 @media (max-width:575.98px){#ov .ov-actions .btn{flex:1 1 auto}#ov .ov-kpi-val{font-size:1.6rem}#ov .ov-stats b{font-size:1rem}#ov .ov-stats span{font-size:.7rem}}
 </style>
@@ -208,7 +224,7 @@ CSS;
   var num = function (n) { return Number(n || 0).toLocaleString(); };
   var mbps = function (bytes) { return Math.floor((Number(bytes) || 0) / 125000); };
   var setText = function (id, v) { var el = $(id); if (el) { el.textContent = v; } };
-  var state = {overview: null, period: 'now'};
+  var state = {overview: null, period: 'now', lib: null, chan: 'now', vod: 'movies', trend: 'movies'};
 
   (function hello() {
     var h = new Date().getHours();
@@ -441,6 +457,74 @@ CSS;
     });
   });
 
+
+  // ── library: every 10 minutes ────────────────────────────────────
+  var LINKS = CFG.links || {};
+  function rank(id, rows, empty) {
+    $(id).innerHTML = rows.length ? rows.join('') : '<li class="text-body-secondary small">' + esc(empty) + '</li>';
+  }
+  function named(name, href) {
+    return href ? '<a class="t" href="' + href + '" title="' + esc(name) + '">' + esc(name) + '</a>' : '<span class="t" title="' + esc(name) + '">' + esc(name) + '</span>';
+  }
+  function libChannels() {
+    var l = state.lib;
+    if (!l) { return; }
+    if (state.chan === 'now') {
+      if (!l.channels_now) { rank('ov-lib-chan', [], 'Could not be read.'); return; }
+      rank('ov-lib-chan', l.channels_now.map(function (c) {
+        return '<li class="r">' + named(c.name, LINKS.streams ? './stream?id=' + c.id : '') + '<span class="m">' + num(c.viewers) + (c.viewers === 1 ? ' viewer' : ' viewers') + '</span></li>';
+      }), 'Nobody is watching a channel right now.');
+      return;
+    }
+    weekList('ov-lib-chan', 'channels', LINKS.streams ? './stream?id=' : '');
+  }
+  function weekList(id, kind, base) {
+    var l = state.lib;
+    if (!l.week_on) { rank(id, [], 'Turn on “Save closed connections” in Settings to count hours watched.'); return; }
+    if (!l.week || !l.week[kind]) { rank(id, [], 'Could not be read.'); return; }
+    rank(id, l.week[kind].map(function (r) {
+      return '<li class="r">' + named(r.name, base ? base + r.id : '') + '<span class="m" title="' + num(r.viewers) + ' lines">' + r.hours.toLocaleString(undefined, {maximumFractionDigits: 1}) + ' h</span></li>';
+    }), 'Nothing watched in the last 7 days.');
+  }
+  function libVod() {
+    if (!state.lib) { return; }
+    if (state.vod === 'movies') { weekList('ov-lib-vod', 'movies', LINKS.movies ? './movie?id=' : ''); } else { weekList('ov-lib-vod', 'series', LINKS.series ? './serie?id=' : ''); }
+  }
+  function libTrend() {
+    var l = state.lib, note = $('ov-lib-trend-note');
+    if (!l) { return; }
+    var t = l.trending;
+    if (!t) { rank('ov-lib-trend', [], 'Could not be read.'); note.textContent = ''; return; }
+    var list = t[state.trend] || [];
+    var base = state.trend === 'movies' ? (LINKS.movies ? './movie?id=' : '') : (LINKS.series ? './serie?id=' : '');
+    rank('ov-lib-trend', list.map(function (r) {
+      var badge = r.owned
+        ? (base ? '<a class="badge rounded-pill bg-label-success" href="' + base + r.owned + '">In library</a>' : '<span class="badge rounded-pill bg-label-success">In library</span>')
+        : '<a class="badge rounded-pill bg-label-secondary" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">Missing</a>';
+      return '<li class="r"><span class="t" title="' + esc(r.title) + '">' + esc(r.title) + (r.year ? ' <span class="text-body-secondary">(' + esc(r.year) + ')</span>' : '') + '</span><span class="m">' + (r.rating ? r.rating.toFixed(1) : '') + '</span><span class="b">' + badge + '</span></li>';
+    }), t.error || 'TMDb returned no titles.');
+    var owned = list.filter(function (r) { return r.owned; }).length;
+    var at = t.at ? new Date(t.at * 1000) : null;
+    var when = !at ? '' : (at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : at.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'}));
+    note.textContent = (list.length ? owned + ' of ' + list.length + ' in your library. ' : '') + (when ? 'Ratings from TMDb, updated ' + when + '.' : '') + (t.ok || !list.length ? '' : ' ' + t.error);
+  }
+  function library() {
+    get('overview_library', function (l) {
+      if (!l) { return; }
+      state.lib = l;
+      libChannels(); libVod(); libTrend();
+    });
+  }
+  [['chan', libChannels], ['vod', libVod], ['trend', libTrend]].forEach(function (g) {
+    document.querySelectorAll('[data-ov-' + g[0] + ']').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state[g[0]] = b.getAttribute('data-ov-' + g[0]);
+        document.querySelectorAll('[data-ov-' + g[0] + ']').forEach(function (x) { x.className = 'btn ' + (x === b ? 'btn-primary' : 'btn-outline-secondary'); });
+        g[1]();
+      });
+    });
+  });
+
   // ── live events: every 15 s ──────────────────────────────────────
   var PILL = {STREAM_START: 'success', STREAM_RESTART: 'warning', AUTO_RESTART: 'info', STREAM_STOP: 'secondary', STREAM_FAILED: 'danger', STREAM_START_FAIL: 'danger', FFMPEG_ERROR: 'danger', AUDIO_LOSS: 'warning', FORCE_SOURCE: 'info', PRIORITY_SWITCH: 'info', DELAY_START: 'secondary'};
   function events() {
@@ -484,6 +568,7 @@ CSS;
   every(5000, stats);
   every(60000, graphs);
   every(60000, overview);
+  every(600000, library);
   if (CFG.events) { every(15000, events); } else { $('ov-events').innerHTML = '<tr><td colspan="4" class="text-body-secondary">Your account cannot see stream events.</td></tr>'; }
 })();
 JS;

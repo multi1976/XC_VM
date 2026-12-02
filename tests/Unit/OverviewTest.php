@@ -4,6 +4,7 @@ use PHPUnit\Framework\TestCase;
 use XcVm\Core\Config\SettingsManager;
 use XcVm\Infrastructure\Database\DatabaseFactory;
 use XcVm\Module\Overview\OverviewData;
+use XcVm\Module\Overview\OverviewLibrary;
 use XcVm\Module\Overview\OverviewPage;
 use XcVm\Tests\Support\InstallSchema;
 
@@ -25,26 +26,36 @@ final class OverviewTest extends TestCase {
 		}
 		require_once $rDir . '/OverviewData.php';
 		require_once $rDir . '/OverviewPage.php';
+		require_once $rDir . '/OverviewLibrary.php';
+		if (!defined('CACHE_TMP_PATH')) {
+			$rCache = sys_get_temp_dir() . '/overview-test-cache-' . getmypid() . '/';
+			@mkdir($rCache, 0777, true);
+			define('CACHE_TMP_PATH', $rCache);
+		}
 	}
 
 	protected function setUp(): void {
 		defined('SERVER_ID') || define('SERVER_ID', 1);
 		$this->rDb = new TestDb();
-		foreach (['lines', 'lines_live', 'lines_activity', 'streams', 'streams_servers', 'servers', 'streams_logs', 'providers'] as $rTable) {
+		foreach (['lines', 'lines_live', 'lines_activity', 'streams', 'streams_servers', 'servers', 'streams_logs', 'providers', 'streams_episodes', 'streams_series'] as $rTable) {
 			$this->rDb->exec(InstallSchema::table($rTable));
 		}
 		$this->rBefore = ['settings' => SettingsManager::getAll(), 'db' => $GLOBALS['db'] ?? null];
 		SettingsManager::set(['redis_handler' => 0, 'save_restart_logs' => 1, 'save_closed_connection' => 0]);
 		$GLOBALS['db'] = $this->rDb;
 		DatabaseFactory::set($this->rDb);
-		$rOwn = new ReflectionProperty(OverviewData::class, 'db');
-		$rOwn->setValue(null, $this->rDb);
+		(new ReflectionProperty(OverviewData::class, 'db'))->setValue(null, $this->rDb);
+		(new ReflectionProperty(OverviewLibrary::class, 'db'))->setValue(null, $this->rDb);
+		array_map('unlink', glob(CACHE_TMP_PATH . 'overview_*') ?: []);
 	}
 
 	protected function tearDown(): void {
 		SettingsManager::set($this->rBefore['settings']);
 		$GLOBALS['db'] = $this->rBefore['db'];
 		(new ReflectionProperty(OverviewData::class, 'db'))->setValue(null, null);
+		(new ReflectionProperty(OverviewLibrary::class, 'db'))->setValue(null, null);
+		OverviewLibrary::useFetcher(null);
+		array_map('unlink', glob(CACHE_TMP_PATH . 'overview_*') ?: []);
 	}
 
 	public function testLinesAreCountedByWhenTheyExpire(): void {
@@ -173,5 +184,96 @@ final class OverviewTest extends TestCase {
 		$this->assertStringNotContainsString('</script><b>', $rHtml);
 		$this->assertStringContainsString('id="ov-restart"', $rHtml);
 		$this->assertStringNotContainsString('href="./line"', $rHtml);
+	}
+
+	public function testHoursWatchedCountOnlyTheWeekAndEpisodesGoToTheirSeries(): void {
+		$n = self::NOW;
+		$w = $n - OverviewLibrary::WEEK;
+		$this->rDb->exec("INSERT INTO `streams` (`id`, `type`, `stream_display_name`) VALUES (1, 1, 'Sport HD'), (2, 3, 'Made'), (3, 2, 'Film A'), (4, 2, 'Film B'), (5, 5, 'S01E01'), (6, 5, 'S01E02'), (7, 4, 'Radio')");
+		$this->rDb->exec("INSERT INTO `streams_series` (`id`, `title`) VALUES (9, 'Show')");
+		$this->rDb->exec('INSERT INTO `streams_episodes` (`series_id`, `stream_id`, `season_num`, `episode_num`) VALUES (9, 5, 1, 1), (9, 6, 1, 2)');
+		$this->rDb->exec("INSERT INTO `lines_activity` (`user_id`, `stream_id`, `server_id`, `date_start`, `date_end`) VALUES
+			(1, 1, 1, " . ($n - 7200) . ", " . ($n - 3600) . "),
+			(2, 1, 1, " . ($w - 3600) . ", " . ($w + 1800) . "),
+			(1, 2, 1, " . ($n - 900) . ", " . ($n - 600) . "),
+			(1, 7, 1, " . ($n - 9000) . ", " . ($n - 10) . "),
+			(1, 3, 1, " . ($n - 5400) . ", " . $n . "),
+			(1, 4, 1, " . ($w - 9000) . ", " . ($w - 10) . "),
+			(1, 5, 1, " . ($n - 3600) . ", " . ($n - 1800) . "),
+			(2, 6, 1, " . ($n - 1800) . ", " . $n . ")");
+
+		$this->assertSame([
+			['id' => 1, 'name' => 'Sport HD', 'hours' => 1.5, 'viewers' => 2],
+			['id' => 2, 'name' => 'Made', 'hours' => 0.1, 'viewers' => 1],
+		], OverviewLibrary::watched($n, 'channels'));
+		$this->assertSame([['id' => 3, 'name' => 'Film A', 'hours' => 1.5, 'viewers' => 1]], OverviewLibrary::watched($n, 'movies'));
+		$this->assertSame([['id' => 9, 'name' => 'Show', 'hours' => 1.0, 'viewers' => 2]], OverviewLibrary::watched($n, 'series'));
+	}
+
+	public function testLibraryWeekNeedsClosedConnectionsAndChannelsNowDoesNot(): void {
+		$this->rDb->exec("INSERT INTO `streams` (`id`, `type`, `stream_display_name`) VALUES (1, 1, 'Sport HD'), (2, 1, 'News'), (3, 2, 'A film')");
+		$this->rDb->exec("INSERT INTO `lines_live` (`user_id`, `stream_id`, `server_id`, `hls_end`, `uuid`) VALUES (1, 2, 1, 0, 'a'), (2, 2, 1, 0, 'b'), (3, 1, 1, 0, 'c'), (4, 1, 1, 1, 'd'), (5, 3, 1, 0, 'e')");
+
+		$rData = OverviewLibrary::collect(self::NOW);
+
+		$this->assertFalse($rData['week_on']);
+		$this->assertNull($rData['week']);
+		$this->assertSame([['id' => 2, 'name' => 'News', 'viewers' => 2], ['id' => 1, 'name' => 'Sport HD', 'viewers' => 1]], $rData['channels_now']);
+		$this->assertSame(['ok' => false, 'error' => 'No TMDb API key in Settings.', 'at' => 0, 'movies' => [], 'series' => []], $rData['trending']);
+	}
+
+	public function testTrendingIsMarkedAgainstTheLibraryAndKeptWhenTmdbFails(): void {
+		SettingsManager::set(['tmdb_api_key' => 'k3y', 'tmdb_language' => 'en']);
+		$this->rDb->exec("INSERT INTO `streams` (`id`, `type`, `stream_display_name`, `tmdb_id`) VALUES (40, 2, 'Owned film', 101), (41, 1, 'A channel', 102)");
+		$this->rDb->exec("INSERT INTO `streams_series` (`id`, `title`, `tmdb_id`) VALUES (50, 'Owned show', 201)");
+		$rCalls = [];
+		OverviewLibrary::useFetcher(static function (string $rUrl, array $rHeaders) use (&$rCalls): ?string {
+			$rCalls[] = $rUrl;
+			return str_contains($rUrl, '/movie/')
+				? json_encode(['results' => [['id' => 101, 'title' => 'Film One', 'release_date' => '2026-11-20', 'vote_average' => 7.84], ['id' => 102, 'title' => 'Film Two', 'release_date' => '', 'vote_average' => 6], ['id' => 0, 'title' => 'bad']]])
+				: json_encode(['results' => [['id' => 201, 'name' => 'Show One', 'first_air_date' => '2025-01-02', 'vote_average' => 8.1]]]);
+		});
+
+		$rFirst = OverviewLibrary::trending(self::NOW);
+
+		$this->assertTrue($rFirst['ok']);
+		$this->assertSame(self::NOW, $rFirst['at']);
+		$this->assertSame([[101, 40], [102, 0]], array_map(static fn (array $r): array => [$r['tmdb_id'], $r['owned']], $rFirst['movies']));
+		$this->assertSame(['tmdb_id' => 101, 'title' => 'Film One', 'year' => '2026', 'rating' => 7.8, 'url' => 'https://www.themoviedb.org/movie/101', 'owned' => 40], $rFirst['movies'][0]);
+		$this->assertSame(50, $rFirst['series'][0]['owned']);
+		$this->assertStringContainsString('api_key=k3y', $rCalls[0]);
+		$this->assertStringStartsWith('https://api.themoviedb.org/3/trending/movie/week?language=en', $rCalls[0]);
+
+		// Within 6 hours: from the cache, no call.
+		OverviewLibrary::trending(self::NOW + 3600);
+		$this->assertCount(2, $rCalls);
+
+		// After 6 hours TMDb fails: the last good lists stay, with the error, and the next try waits 30 minutes.
+		OverviewLibrary::useFetcher(static function () use (&$rCalls): ?string { $rCalls[] = 'fail'; return null; });
+		$rFailed = OverviewLibrary::trending(self::NOW + OverviewLibrary::TRENDING_TTL);
+		$this->assertFalse($rFailed['ok']);
+		$this->assertSame(self::NOW, $rFailed['at']);
+		$this->assertCount(2, $rFailed['movies']);
+		OverviewLibrary::trending(self::NOW + OverviewLibrary::TRENDING_TTL + 600);
+		$this->assertCount(3, $rCalls);
+		OverviewLibrary::trending(self::NOW + OverviewLibrary::TRENDING_TTL + OverviewLibrary::TRENDING_RETRY);
+		$this->assertCount(4, $rCalls);
+	}
+
+	public function testAReadTokenGoesAsABearerHeaderNotInTheUrl(): void {
+		SettingsManager::set(['tmdb_api_key' => 'eyJtoken', 'tmdb_language' => '']);
+		$rSeen = [];
+		OverviewLibrary::useFetcher(static function (string $rUrl, array $rHeaders) use (&$rSeen): ?string {
+			$rSeen[] = [$rUrl, $rHeaders['Authorization'] ?? ''];
+			return '{"results":[]}';
+		});
+		OverviewLibrary::trending(self::NOW);
+		$this->assertSame(['https://api.themoviedb.org/3/trending/movie/week?language=en-US', 'Bearer eyJtoken'], $rSeen[0]);
+	}
+
+	public function testATmdbAnswerThatIsNotAListIsAFailure(): void {
+		$this->assertNull(OverviewLibrary::parseTrending('{"status_message":"Invalid API key"}', 'movie'));
+		$this->assertNull(OverviewLibrary::parseTrending('<html>', 'tv'));
+		$this->assertSame([], OverviewLibrary::parseTrending('{"results":[]}', 'tv'));
 	}
 }

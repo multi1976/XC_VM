@@ -8,7 +8,8 @@ use XcVm\Core\Util\LayoutRenderer;
 use XcVm\Public\Controllers\Admin\Ajax\BaseAjaxController;
 
 /**
- * `overview` (the page) and `api?action=overview_data` (its slow part).
+ * `overview` (the page), `api?action=overview_data` (its slow part) and
+ * `api?action=overview_library` (watched and trending).
  */
 class OverviewController extends BaseAjaxController {
 	/** `overview` — the dashboard page; its numbers arrive from the polled endpoints. */
@@ -24,6 +25,9 @@ class OverviewController extends BaseAjaxController {
 			'user' => (string) ($rUserInfo['username'] ?? ''),
 			'servers' => OverviewPage::serverList(is_array($rServers) ? $rServers : [], (int) SERVER_ID),
 			'can' => [
+				'movies' => Authorization::check('adv', 'edit_movie'),
+				'series' => Authorization::check('adv', 'edit_series'),
+				'streams' => Authorization::check('adv', 'edit_stream'),
 				'restart' => Authorization::check('adv', 'quick_tools'),
 				'add_stream' => Authorization::check('adv', 'add_stream'),
 				'add_line' => Authorization::check('adv', 'add_user'),
@@ -40,5 +44,12 @@ class OverviewController extends BaseAjaxController {
 		$this->requireXhr();
 		$this->gate('adv', 'index');
 		$this->json(OverviewData::collect(time()), JSON_PARTIAL_OUTPUT_ON_ERROR);
+	}
+
+	/** `api?action=overview_library` — watched and trending, polled every 10 minutes. */
+	public function library(): never {
+		$this->requireXhr();
+		$this->gate('adv', 'index');
+		$this->json(OverviewLibrary::collect(time()), JSON_PARTIAL_OUTPUT_ON_ERROR);
 	}
 }

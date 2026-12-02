@@ -16,6 +16,9 @@ Read-only: no tables of its own, and nothing it shows is changed by opening it.
 | Channel health, most restarts | `streams_servers`, `streams_logs` (needs *Save restart logs*) | 60 s |
 | Connections by country | now: open connections (`lines_live` or Redis); 7 days: `lines_activity` (needs *Save closed connections*), read at most every 5 min | 60 s |
 | Live events | core `api?action=stream_events&latest=1` | 15 s |
+| Library: most watched channels now | open connections (`lines_live` or Redis) | 10 min |
+| Library: channels, movies and series by hours watched in 7 days | `lines_activity` (needs *Save closed connections*); episodes count for their series; cached 10 min | 10 min |
+| Library: trending on TMDb this week, *In library* / *Missing* | TMDb `trending/movie/week` and `trending/tv/week` with the panel's TMDb key and language, read by the server at most every 6 h (30 min after a failure, keeping the last good lists); matched to the library by TMDb id on every answer | 10 min |
 
 Polling stops while the browser tab is hidden.
 
@@ -24,6 +27,10 @@ account with the Quick Tools permission. *Source audit* appears when the source-
 
 The page uses the panel's own card and badge classes, so it follows the light and the dark theme, and works
 on a phone.
+
+Hours watched count only the part of each connection inside the 7 days. TMDb is reached only from the server
+(HTTPS, 8 s timeout, no redirects); the admin's browser never talks to TMDb, and the trending lists carry no
+posters. A v4 read token in the TMDb key setting is sent as a Bearer header, a v3 key as `api_key`.
 
 ## Not yet
 
