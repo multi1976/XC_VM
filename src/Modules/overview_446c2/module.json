@@ -1,0 +1,14 @@
+{
+    "name": "overview",
+    "title": "Overview",
+    "hash_id": "446c22e9c3a1287fc595a14662cbd8f1",
+    "description": "A one-screen admin dashboard: connections, lines, streams and traffic at a glance, what needs attention (system checks and panel notices), every server's load, lines expiring in the next 30 days, connections by country and the live stream events. Read-only, no tables of its own.",
+    "version": "0.1.0",
+    "requires_core": ">=2.7.4",
+    "environment": "main",
+    "priority": 0,
+    "dependencies": [],
+    "optional_dependencies": [],
+    "has_navbar": true,
+    "has_settings": false
+}

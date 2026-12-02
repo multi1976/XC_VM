@@ -1,0 +1,323 @@
+<?php
+
+namespace XcVm\Module\Overview;
+
+use XcVm\Core\Cache\FileCache;
+use XcVm\Core\Config\SettingsManager;
+use XcVm\Core\Reference\GeoReference;
+use XcVm\Domain\Stream\ConnectionTracker;
+use XcVm\Infrastructure\Database\DatabaseAware;
+use XcVm\Public\Controllers\Admin\DashboardController;
+
+/**
+ * Everything on the Overview page that changes slowly, in one answer
+ * (`api?action=overview_data`, polled every minute): the service checks, the
+ * panel's own notices, lines by expiry, the channels' state and restarts,
+ * provider accounts near their limit and connections by country.
+ *
+ * Read-only. Each part is read on its own: one that fails comes back null and
+ * the page says it could not be read, the others are still shown.
+ */
+final class OverviewData {
+	use DatabaseAware;
+
+	/** Stream log actions that mean a channel went off air and was brought back (or was not). */
+	public const RESTART_ACTIONS = ['STREAM_RESTART', 'STREAM_FAILED', 'STREAM_START_FAIL', 'FFMPEG_ERROR'];
+	/** A channel restarted this often in 24 h is a notice; from RESTART_HIGH it is a red one. */
+	public const RESTART_NOTICE = 6;
+	public const RESTART_HIGH = 20;
+	/** A provider account at this share of its connections, or more, is a notice. */
+	public const PROVIDER_NOTICE = 0.9;
+	/** Countries listed before the rest are summed as "Other". */
+	public const COUNTRIES = 6;
+	/** Down channels named in the notice. */
+	public const DOWN_NAMED = 3;
+
+	/** Down: a monitored, non-direct channel whose process is gone and that is not stopped on purpose (the core's definition). */
+	private const DOWN_WHERE = '`streams`.`type` = 1 AND `streams`.`direct_source` = 0 AND `streams_servers`.`monitor_pid` IS NOT NULL AND `streams_servers`.`monitor_pid` > 0 AND (`streams_servers`.`pid` IS NULL OR `streams_servers`.`pid` <= 0) AND `streams_servers`.`stream_status` <> 0';
+
+	/** @return array<string, mixed> */
+	public static function collect(int $rNow): array {
+		// The checks probe files, the watchdog and the backups: read at most every 50 s, however many tabs poll.
+		$rSystem = self::part(static fn (): array => (new FileCache(CACHE_TMP_PATH))->remember('overview_checks', 50, static fn (): array => self::system(DashboardController::statusChecks(DashboardController::statusServers()))));
+		$rLines = self::part(static fn (): array => self::lineSummary(self::lineRow($rNow)));
+		$rStreams = self::part(static fn (): array => self::streamCounts());
+		$rDown = self::part(static fn (): array => self::downStreams(self::DOWN_NAMED));
+		$rRestarts = self::part(static fn (): ?array => self::restarts($rNow));
+		$rProviders = self::part(static fn (): array => self::providerLoad(self::providerRows()));
+		$rNames = GeoReference::countryCodes();
+		$rNowCountries = self::part(static fn (): array => self::topCountries(self::countriesNow(), $rNames));
+		$rWeek = self::part(static function () use ($rNow, $rNames): ?array {
+			$rCounts = self::countriesWeek($rNow);
+			return $rCounts === null ? null : self::topCountries($rCounts, $rNames);
+		});
+
+		return [
+			'time' => $rNow,
+			'system' => $rSystem,
+			'notices' => self::notices($rStreams['down'] ?? 0, $rDown ?? [], $rRestarts['top'] ?? [], $rProviders ?? [], $rLines['today'] ?? 0),
+			'lines' => $rLines,
+			'streams' => $rStreams,
+			'restarts' => $rRestarts,
+			'countries' => ['now' => $rNowCountries, 'week' => $rWeek, 'week_on' => (bool) SettingsManager::get('save_closed_connection')],
+			'logging' => (bool) SettingsManager::get('save_restart_logs'),
+		];
+	}
+
+	/**
+	 * The service checks, split: what is wrong (fail first, then warn) and how many are fine.
+	 * A check that is switched off (cluster off, no proxies) counts as fine.
+	 *
+	 * @param list<array{state:string,title:string,detail:string}> $rChecks
+	 * @return array{ok:int,total:int,items:list<array{state:string,title:string,detail:string}>}
+	 */
+	public static function system(array $rChecks): array {
+		$rItems = [];
+		$rOk = 0;
+		foreach ($rChecks as $rCheck) {
+			$rState = (string) ($rCheck['state'] ?? '');
+			if ($rState === 'fail' || $rState === 'warn') {
+				$rItems[] = ['state' => $rState, 'title' => (string) ($rCheck['title'] ?? ''), 'detail' => (string) ($rCheck['detail'] ?? '')];
+			} else {
+				$rOk++;
+			}
+		}
+		usort($rItems, static fn (array $a, array $b): int => ($a['state'] === 'fail' ? 0 : 1) <=> ($b['state'] === 'fail' ? 0 : 1));
+		return ['ok' => $rOk, 'total' => count($rChecks), 'items' => $rItems];
+	}
+
+	/**
+	 * Enabled lines that have not expired, by when they do.
+	 *
+	 * @param array<string, mixed> $rRow total, d7 (within 7 days), d30 (8 to 30 days), today, trials
+	 * @return array{active:int,week:int,month:int,safe:int,today:int,trials:int}
+	 */
+	public static function lineSummary(array $rRow): array {
+		$rActive = (int) ($rRow['total'] ?? 0);
+		$rWeek = (int) ($rRow['d7'] ?? 0);
+		$rMonth = (int) ($rRow['d30'] ?? 0);
+		return [
+			'active' => $rActive,
+			'week' => $rWeek,
+			'month' => $rMonth,
+			'safe' => max(0, $rActive - $rWeek - $rMonth),
+			'today' => (int) ($rRow['today'] ?? 0),
+			'trials' => (int) ($rRow['trials'] ?? 0),
+		];
+	}
+
+	/** @return array<string, mixed> */
+	private static function lineRow(int $rNow): array {
+		$rWeek = $rNow + 7 * 86400;
+		$rMonth = $rNow + 30 * 86400;
+		$rToday = (int) strtotime('tomorrow', $rNow) - 1;
+		$db = self::db();
+		$db->query('SELECT COUNT(*) AS `total`, SUM(`exp_date` IS NOT NULL AND `exp_date` <= ?) AS `d7`, SUM(`exp_date` > ? AND `exp_date` <= ?) AS `d30`, SUM(`exp_date` IS NOT NULL AND `exp_date` <= ?) AS `today`, SUM(`is_trial` = 1) AS `trials` FROM `lines` WHERE `enabled` = 1 AND `admin_enabled` = 1 AND (`exp_date` IS NULL OR `exp_date` > ?);', $rWeek, $rWeek, $rMonth, $rToday, $rNow);
+		return $db->get_row() ?: [];
+	}
+
+	/**
+	 * Live channels by state, counted per server as the core dashboard counts them.
+	 *
+	 * @return array{total:int,online:int,down:int,idle:int}
+	 */
+	private static function streamCounts(): array {
+		$db = self::db();
+		$rCount = static function (string $rWhere) use ($db): int {
+			$db->query('SELECT COUNT(*) AS `count` FROM `streams_servers` LEFT JOIN `streams` ON `streams`.`id` = `streams_servers`.`stream_id` WHERE ' . $rWhere . ';');
+			return (int) ($db->get_row()['count'] ?? 0);
+		};
+		$rTotal = $rCount('`streams`.`type` = 1 AND `streams_servers`.`stream_status` <> 2');
+		$rOnline = $rCount('`streams`.`type` = 1 AND `streams_servers`.`pid` > 0');
+		$rDown = $rCount(self::DOWN_WHERE);
+		return ['total' => $rTotal, 'online' => $rOnline, 'down' => $rDown, 'idle' => max(0, $rTotal - $rOnline - $rDown)];
+	}
+
+	/** @return list<array{id:int,name:string,server:string}> */
+	private static function downStreams(int $rLimit): array {
+		$db = self::db();
+		$db->query('SELECT `streams`.`id`, `streams`.`stream_display_name`, `servers`.`server_name` FROM `streams_servers` LEFT JOIN `streams` ON `streams`.`id` = `streams_servers`.`stream_id` LEFT JOIN `servers` ON `servers`.`id` = `streams_servers`.`server_id` WHERE ' . self::DOWN_WHERE . ' ORDER BY `streams`.`stream_display_name` ASC LIMIT ' . max(1, $rLimit) . ';');
+		return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'name' => (string) ($r['stream_display_name'] ?? '#' . $r['id']), 'server' => (string) ($r['server_name'] ?? '')], $db->get_raw_rows() ?: []);
+	}
+
+	/**
+	 * Restarts and failures in the last 24 h from the stream log: the total and
+	 * the channels with the most. Null when the panel does not keep the log.
+	 *
+	 * @return array{total:int,top:list<array{id:int,name:string,count:int}>}|null
+	 */
+	private static function restarts(int $rNow): ?array {
+		if (!SettingsManager::get('save_restart_logs')) {
+			return null;
+		}
+		$db = self::db();
+		$rIn = implode(',', array_map(static fn (string $a): string => "'" . $a . "'", self::RESTART_ACTIONS));
+		$db->query('SELECT `l`.`stream_id`, `s`.`stream_display_name`, COUNT(*) AS `count` FROM `streams_logs` `l` LEFT JOIN `streams` `s` ON `s`.`id` = `l`.`stream_id` WHERE `l`.`date` >= ? AND `l`.`action` IN (' . $rIn . ') GROUP BY `l`.`stream_id`, `s`.`stream_display_name` ORDER BY `count` DESC LIMIT 50;', $rNow - 86400);
+		$rTotal = 0;
+		$rTop = [];
+		foreach ($db->get_raw_rows() ?: [] as $r) {
+			$rTotal += (int) $r['count'];
+			if (count($rTop) < 5) {
+				$rTop[] = ['id' => (int) $r['stream_id'], 'name' => (string) ($r['stream_display_name'] ?? '#' . $r['stream_id']), 'count' => (int) $r['count']];
+			}
+		}
+		return ['total' => $rTotal, 'top' => $rTop];
+	}
+
+	/** @return list<array<string, mixed>> */
+	private static function providerRows(): array {
+		$db = self::db();
+		$db->query('SELECT `id`, `name`, `ip`, `data` FROM `providers` WHERE `enabled` = 1;');
+		return $db->get_raw_rows() ?: [];
+	}
+
+	/**
+	 * Provider accounts at PROVIDER_NOTICE of their connections or more, fullest
+	 * first, from what the provider said on its last check (providers.data).
+	 *
+	 * @param list<array<string, mixed>> $rRows id, name, ip, data
+	 * @return list<array{id:int,name:string,active:int,max:int}>
+	 */
+	public static function providerLoad(array $rRows): array {
+		$rOut = [];
+		foreach ($rRows as $rRow) {
+			$rData = json_decode((string) ($rRow['data'] ?? ''), true);
+			if (!is_array($rData)) {
+				continue;
+			}
+			$rMax = (int) ($rData['max_connections'] ?? 0);
+			$rActive = (int) ($rData['active_connections'] ?? 0);
+			if ($rMax > 0 && $rActive / $rMax >= self::PROVIDER_NOTICE) {
+				$rName = trim((string) ($rRow['name'] ?? ''));
+				$rOut[] = ['id' => (int) ($rRow['id'] ?? 0), 'name' => $rName !== '' ? $rName : (string) ($rRow['ip'] ?? ''), 'active' => $rActive, 'max' => $rMax];
+			}
+		}
+		usort($rOut, static fn (array $a, array $b): int => $b['active'] / $b['max'] <=> $a['active'] / $a['max']);
+		return $rOut;
+	}
+
+	/**
+	 * The panel's own notices, most urgent first.
+	 *
+	 * @param list<array{id:int,name:string,server:string}> $rDown the first down channels
+	 * @param list<array{id:int,name:string,count:int}> $rRestarts
+	 * @param list<array{id:int,name:string,active:int,max:int}> $rProviders
+	 * @return list<array{level:string,text:string,url:string}>
+	 */
+	public static function notices(int $rDownCount, array $rDown, array $rRestarts, array $rProviders, int $rExpiringToday): array {
+		$rOut = [];
+		if ($rDownCount > 0) {
+			$rNames = array_map(static fn (array $s): string => $s['name'], $rDown);
+			$rMore = $rDownCount - count($rNames);
+			$rOut[] = ['level' => 'high', 'text' => ($rDownCount === 1 ? '1 channel is down' : $rDownCount . ' channels are down') . ($rNames !== [] ? ': ' . implode(', ', $rNames) . ($rMore > 0 ? ' and ' . $rMore . ' more' : '') : ''), 'url' => 'streams'];
+		}
+		foreach ($rProviders as $rP) {
+			$rOut[] = ['level' => $rP['active'] >= $rP['max'] ? 'high' : 'medium', 'text' => 'Provider ' . $rP['name'] . ' at ' . $rP['active'] . ' of ' . $rP['max'] . ' connections', 'url' => 'providers'];
+		}
+		foreach ($rRestarts as $rS) {
+			if ($rS['count'] >= self::RESTART_NOTICE) {
+				$rOut[] = ['level' => $rS['count'] >= self::RESTART_HIGH ? 'high' : 'medium', 'text' => $rS['name'] . ' restarted ' . $rS['count'] . ' times in 24 h', 'url' => 'stream?id=' . $rS['id']];
+			}
+		}
+		if ($rExpiringToday > 0) {
+			$rOut[] = ['level' => 'medium', 'text' => ($rExpiringToday === 1 ? '1 line expires' : $rExpiringToday . ' lines expire') . ' today', 'url' => 'lines'];
+		}
+		usort($rOut, static fn (array $a, array $b): int => ($a['level'] === 'high' ? 0 : 1) <=> ($b['level'] === 'high' ? 0 : 1));
+		return $rOut;
+	}
+
+	/** @return array<string, int> country code => open connections */
+	private static function countriesNow(): array {
+		$rCounts = [];
+		if (SettingsManager::get('redis_handler')) {
+			[, $rData] = ConnectionTracker::getConnections();
+			foreach ($rData as $rConn) {
+				if (is_array($rConn) && empty($rConn['hls_end'])) {
+					$rCode = (string) ($rConn['geoip_country_code'] ?? '');
+					$rCounts[$rCode] = ($rCounts[$rCode] ?? 0) + 1;
+				}
+			}
+			return $rCounts;
+		}
+		$db = self::db();
+		$db->query('SELECT `geoip_country_code`, COUNT(*) AS `count` FROM `lines_live` WHERE `hls_end` = 0 GROUP BY `geoip_country_code`;');
+		foreach ($db->get_raw_rows() ?: [] as $r) {
+			$rCounts[(string) ($r['geoip_country_code'] ?? '')] = (int) $r['count'];
+		}
+		return $rCounts;
+	}
+
+	/**
+	 * Connections closed in the last 7 days, by country; null when the panel
+	 * does not keep closed connections. Read at most every 5 minutes.
+	 *
+	 * @return array<string, int>|null
+	 */
+	private static function countriesWeek(int $rNow): ?array {
+		if (!SettingsManager::get('save_closed_connection')) {
+			return null;
+		}
+		$rRows = (new FileCache(CACHE_TMP_PATH))->remember('overview_countries_week', 300, static function () use ($rNow): array|false {
+			$db = self::db();
+			if (!$db->query('SELECT `geoip_country_code`, COUNT(*) AS `count` FROM `lines_activity` WHERE `date_end` >= ? GROUP BY `geoip_country_code`;', $rNow - 7 * 86400)) {
+				return false;
+			}
+			return $db->get_raw_rows() ?: [];
+		});
+		if (!is_array($rRows)) {
+			return null;
+		}
+		$rCounts = [];
+		foreach ($rRows as $r) {
+			$rCounts[(string) ($r['geoip_country_code'] ?? '')] = (int) $r['count'];
+		}
+		return $rCounts;
+	}
+
+	/**
+	 * The countries with the most connections; past COUNTRIES the rest are
+	 * one "Other" row. pct is each count against the largest, for the bar.
+	 *
+	 * @param array<string, int> $rCounts code => count
+	 * @param array<string, string> $rNames code => name
+	 * @return array{total:int,rows:list<array{code:string,name:string,count:int,pct:int}>}
+	 */
+	public static function topCountries(array $rCounts, array $rNames): array {
+		$rCounts = array_filter($rCounts, static fn (int $n): bool => $n > 0);
+		// Most first; on a tie a known country before Unknown, then by code, so the order does not jump between polls.
+		uksort($rCounts, static fn ($a, $b): int => [-$rCounts[$a], (string) $a === '', (string) $a] <=> [-$rCounts[$b], (string) $b === '', (string) $b]);
+		$rTotal = array_sum($rCounts);
+		$rRows = [];
+		$rKeep = count($rCounts) > self::COUNTRIES ? self::COUNTRIES - 1 : self::COUNTRIES;
+		foreach (array_slice($rCounts, 0, $rKeep, true) as $rCode => $rCount) {
+			$rCode = (string) $rCode;
+			$rRows[] = ['code' => $rCode, 'name' => $rCode === '' ? 'Unknown' : ($rNames[$rCode] ?? $rCode), 'count' => $rCount];
+		}
+		$rRest = array_sum(array_slice($rCounts, $rKeep, null, true));
+		if ($rRest > 0) {
+			$rRows[] = ['code' => '', 'name' => 'Other', 'count' => $rRest];
+		}
+		$rMax = max(array_merge([1], array_column($rRows, 'count')));
+		foreach ($rRows as &$rRow) {
+			$rRow['pct'] = (int) round($rRow['count'] / $rMax * 100);
+		}
+		unset($rRow);
+		return ['total' => $rTotal, 'rows' => $rRows];
+	}
+
+	/**
+	 * One part of the answer: its value, or null when reading it failed (logged).
+	 *
+	 * @template T
+	 * @param callable(): T $rRead
+	 * @return T|null
+	 */
+	private static function part(callable $rRead): mixed {
+		try {
+			return $rRead();
+		} catch (\Throwable $e) {
+			error_log('overview: ' . $e->getMessage());
+			return null;
+		}
+	}
+}

@@ -22,6 +22,7 @@ src/tmp/**
 # only the directory placeholder so a locally installed module never gets committed.
 src/Modules/*
 !src/Modules/.gitkeep
+!src/Modules/overview_446c2/
 src/bin/xc_fanout/disabled
 
 # --- Tests and coverage -----------------------------------------------------

@@ -1,0 +1,177 @@
+<?php
+
+use PHPUnit\Framework\TestCase;
+use XcVm\Core\Config\SettingsManager;
+use XcVm\Infrastructure\Database\DatabaseFactory;
+use XcVm\Module\Overview\OverviewData;
+use XcVm\Module\Overview\OverviewPage;
+use XcVm\Tests\Support\InstallSchema;
+
+/**
+ * Overview dashboard: the slow answer (lines by expiry, channels by state,
+ * restarts, providers near their limit, connections by country, the notices
+ * built from them) read from a real schema, and the pure helpers.
+ */
+final class OverviewTest extends TestCase {
+	private const NOW = 1_780_000_000;
+
+	private TestDb $rDb;
+	private array $rBefore = [];
+
+	public static function setUpBeforeClass(): void {
+		$rDir = glob(dirname(__DIR__, 2) . '/src/Modules/overview_*')[0] ?? null;
+		if ($rDir === null) {
+			self::markTestSkipped('The overview module is not in this tree.');
+		}
+		require_once $rDir . '/OverviewData.php';
+		require_once $rDir . '/OverviewPage.php';
+	}
+
+	protected function setUp(): void {
+		defined('SERVER_ID') || define('SERVER_ID', 1);
+		$this->rDb = new TestDb();
+		foreach (['lines', 'lines_live', 'lines_activity', 'streams', 'streams_servers', 'servers', 'streams_logs', 'providers'] as $rTable) {
+			$this->rDb->exec(InstallSchema::table($rTable));
+		}
+		$this->rBefore = ['settings' => SettingsManager::getAll(), 'db' => $GLOBALS['db'] ?? null];
+		SettingsManager::set(['redis_handler' => 0, 'save_restart_logs' => 1, 'save_closed_connection' => 0]);
+		$GLOBALS['db'] = $this->rDb;
+		DatabaseFactory::set($this->rDb);
+		$rOwn = new ReflectionProperty(OverviewData::class, 'db');
+		$rOwn->setValue(null, $this->rDb);
+	}
+
+	protected function tearDown(): void {
+		SettingsManager::set($this->rBefore['settings']);
+		$GLOBALS['db'] = $this->rBefore['db'];
+		(new ReflectionProperty(OverviewData::class, 'db'))->setValue(null, null);
+	}
+
+	public function testLinesAreCountedByWhenTheyExpire(): void {
+		$n = self::NOW;
+		$rToday = (int) strtotime('tomorrow', $n) - 1;
+		$this->rDb->exec("INSERT INTO `lines` (`username`, `exp_date`, `enabled`, `admin_enabled`, `is_trial`) VALUES
+			('never', NULL, 1, 1, 0), ('today', {$rToday}, 1, 1, 0), ('in3d', " . ($n + 3 * 86400) . ", 1, 1, 1),
+			('in20d', " . ($n + 20 * 86400) . ", 1, 1, 0), ('in90d', " . ($n + 90 * 86400) . ", 1, 1, 0),
+			('expired', " . ($n - 60) . ", 1, 1, 0), ('disabled', NULL, 0, 1, 0), ('banned', NULL, 1, 0, 0)");
+
+		$rData = OverviewData::collect($n);
+
+		$this->assertSame(['active' => 5, 'week' => 2, 'month' => 1, 'safe' => 2, 'today' => 1, 'trials' => 1], $rData['lines']);
+		$this->assertContains(['level' => 'medium', 'text' => '1 line expires today', 'url' => 'lines'], $rData['notices']);
+	}
+
+	public function testChannelsByStateAndTheDownNoticeNamesThem(): void {
+		$this->rDb->exec("INSERT INTO `servers` (`id`, `server_name`, `server_type`, `enabled`) VALUES (1, 'Main', 0, 1)");
+		$this->rDb->exec("INSERT INTO `streams` (`id`, `type`, `stream_display_name`, `direct_source`) VALUES (1, 1, 'Sport HD', 0), (2, 1, 'News', 0), (3, 1, 'Movies', 0), (4, 1, 'Idle', 0), (5, 2, 'A film', 0)");
+		$this->rDb->exec('INSERT INTO `streams_servers` (`stream_id`, `server_id`, `pid`, `monitor_pid`, `stream_status`) VALUES
+			(1, 1, 100, 99, 0), (2, 1, NULL, 98, 1), (3, 1, 0, 97, 1), (4, 1, NULL, NULL, 0), (5, 1, 200, 99, 0)');
+
+		$rData = OverviewData::collect(self::NOW);
+
+		$this->assertSame(['total' => 4, 'online' => 1, 'down' => 2, 'idle' => 1], $rData['streams']);
+		$this->assertSame(['level' => 'high', 'text' => '2 channels are down: Movies, News', 'url' => 'streams'], $rData['notices'][0]);
+	}
+
+	public function testRestartsOfTheLastDayAndANoticePastTheThreshold(): void {
+		$this->rDb->exec("INSERT INTO `streams` (`id`, `type`, `stream_display_name`) VALUES (7, 1, 'Sport HD'), (8, 1, 'News')");
+		$rRows = [];
+		for ($i = 0; $i < 7; $i++) {
+			$rRows[] = "(7, 1, 'STREAM_RESTART', " . (self::NOW - 600 * $i) . ')';
+		}
+		$rRows[] = "(8, 1, 'STREAM_FAILED', " . (self::NOW - 100) . ')';
+		$rRows[] = "(8, 1, 'STREAM_START', " . (self::NOW - 90) . ')';
+		$rRows[] = "(8, 1, 'STREAM_RESTART', " . (self::NOW - 2 * 86400) . ')';
+		$this->rDb->exec('INSERT INTO `streams_logs` (`stream_id`, `server_id`, `action`, `date`) VALUES ' . implode(',', $rRows));
+
+		$rData = OverviewData::collect(self::NOW);
+
+		$this->assertSame(['total' => 8, 'top' => [['id' => 7, 'name' => 'Sport HD', 'count' => 7], ['id' => 8, 'name' => 'News', 'count' => 1]]], $rData['restarts']);
+		$this->assertContains(['level' => 'medium', 'text' => 'Sport HD restarted 7 times in 24 h', 'url' => 'stream?id=7'], $rData['notices']);
+	}
+
+	public function testRestartsAreNullWithoutTheLog(): void {
+		SettingsManager::set(['save_restart_logs' => 0]);
+		$rData = OverviewData::collect(self::NOW);
+		$this->assertNull($rData['restarts']);
+		$this->assertFalse($rData['logging']);
+	}
+
+	public function testCountriesNowFromOpenConnections(): void {
+		$this->rDb->exec("INSERT INTO `lines_live` (`user_id`, `stream_id`, `server_id`, `geoip_country_code`, `hls_end`, `uuid`) VALUES
+			(1, 1, 1, 'AL', 0, 'a'), (2, 1, 1, 'AL', 0, 'b'), (3, 1, 1, 'IT', 0, 'c'), (4, 1, 1, 'IT', 1, 'd'), (5, 1, 1, NULL, 0, 'e')");
+
+		$rData = OverviewData::collect(self::NOW);
+
+		$this->assertSame(3 + 1, $rData['countries']['now']['total']);
+		$this->assertSame(['AL', 'IT', ''], array_column($rData['countries']['now']['rows'], 'code'));
+		$this->assertSame('Unknown', $rData['countries']['now']['rows'][2]['name']);
+		$this->assertNull($rData['countries']['week']);
+		$this->assertFalse($rData['countries']['week_on']);
+	}
+
+	public function testProvidersNearTheirLimitFullestFirst(): void {
+		$rRows = [
+			['id' => 1, 'name' => 'half', 'ip' => 'a', 'data' => json_encode(['max_connections' => 10, 'active_connections' => 5])],
+			['id' => 2, 'name' => '', 'ip' => 'b.example', 'data' => json_encode(['max_connections' => 100, 'active_connections' => 96])],
+			['id' => 3, 'name' => 'full', 'ip' => 'c', 'data' => json_encode(['max_connections' => 2, 'active_connections' => 2])],
+			['id' => 4, 'name' => 'unknown', 'ip' => 'd', 'data' => 'not json'],
+		];
+		$this->assertSame([
+			['id' => 3, 'name' => 'full', 'active' => 2, 'max' => 2],
+			['id' => 2, 'name' => 'b.example', 'active' => 96, 'max' => 100],
+		], OverviewData::providerLoad($rRows));
+	}
+
+	public function testNoticesPutTheUrgentFirst(): void {
+		$rOut = OverviewData::notices(5, [['id' => 1, 'name' => 'A', 'server' => 'm'], ['id' => 2, 'name' => 'B', 'server' => 'm']], [['id' => 9, 'name' => 'Loop', 'count' => 25], ['id' => 10, 'name' => 'Calm', 'count' => 2]], [['id' => 1, 'name' => 'p', 'active' => 9, 'max' => 10]], 0);
+		$this->assertSame([
+			['level' => 'high', 'text' => '5 channels are down: A, B and 3 more', 'url' => 'streams'],
+			['level' => 'high', 'text' => 'Loop restarted 25 times in 24 h', 'url' => 'stream?id=9'],
+			['level' => 'medium', 'text' => 'Provider p at 9 of 10 connections', 'url' => 'providers'],
+		], $rOut);
+	}
+
+	public function testSystemChecksSplitWhatIsWrongFromWhatIsFine(): void {
+		$rOut = OverviewData::system([
+			['state' => 'ok', 'title' => 'Servers', 'detail' => '3 of 3 online'],
+			['state' => 'warn', 'title' => 'Disk space', 'detail' => 'tmp 91 % used'],
+			['state' => 'off', 'title' => 'Cluster API', 'detail' => 'Switched off'],
+			['state' => 'fail', 'title' => 'Live delivery', 'detail' => 'down: debian'],
+		]);
+		$this->assertSame(['ok' => 2, 'total' => 4, 'items' => [
+			['state' => 'fail', 'title' => 'Live delivery', 'detail' => 'down: debian'],
+			['state' => 'warn', 'title' => 'Disk space', 'detail' => 'tmp 91 % used'],
+		]], $rOut);
+	}
+
+	public function testCountriesPastSixAreSummedAsOther(): void {
+		$rOut = OverviewData::topCountries(['AL' => 10, 'IT' => 5, 'DE' => 4, 'GB' => 3, 'GR' => 2, 'CH' => 1, 'US' => 1, 'XX' => 0], ['AL' => 'Albania', 'IT' => 'Italy']);
+		$this->assertSame(26, $rOut['total']);
+		$this->assertSame(['Albania', 'Italy', 'DE', 'GB', 'GR', 'Other'], array_column($rOut['rows'], 'name'));
+		$this->assertSame([100, 50, 40, 30, 20, 20], array_column($rOut['rows'], 'pct'));
+	}
+
+	public function testServerListPutsMainFirstAndSkipsDisabled(): void {
+		$rOut = OverviewPage::serverList([
+			3 => ['id' => 3, 'server_name' => 'debian', 'server_type' => 0, 'enabled' => 1, 'order' => 2],
+			1 => ['id' => 1, 'server_name' => 'Main Server', 'server_type' => 0, 'enabled' => 1, 'order' => 9],
+			2 => ['id' => 2, 'server_name' => '1gbgarantuar', 'server_type' => 0, 'enabled' => 1, 'order' => 1],
+			4 => ['id' => 4, 'server_name' => 'proxy', 'server_type' => 1, 'enabled' => 1, 'order' => 3],
+			5 => ['id' => 5, 'server_name' => 'old', 'server_type' => 0, 'enabled' => 0, 'order' => 0],
+		], 1);
+		$this->assertSame([
+			['id' => 1, 'name' => 'Main Server', 'role' => 'Main server'],
+			['id' => 2, 'name' => '1gbgarantuar', 'role' => 'Load balancer'],
+			['id' => 3, 'name' => 'debian', 'role' => 'Load balancer'],
+			['id' => 4, 'name' => 'proxy', 'role' => 'Proxy'],
+		], $rOut);
+	}
+
+	public function testThePageEscapesTheUserNameInItsConfig(): void {
+		$rHtml = OverviewPage::render(['user' => '</script><b>x', 'servers' => [], 'can' => ['restart' => true]]);
+		$this->assertStringNotContainsString('</script><b>', $rHtml);
+		$this->assertStringContainsString('id="ov-restart"', $rHtml);
+		$this->assertStringNotContainsString('href="./line"', $rHtml);
+	}
+}
