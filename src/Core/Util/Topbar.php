@@ -4,6 +4,7 @@ namespace XcVm\Core\Util;
 
 use XcVm\Core\Auth\Authorization;
 use XcVm\Core\Module\TopbarRegistry;
+use XcVm\Infrastructure\Database\DatabaseAware;
 
 /**
  * Topbar — single source of truth for the per-page action bar.
@@ -19,8 +20,9 @@ use XcVm\Core\Module\TopbarRegistry;
  * - items() returns an ordered, permission-filtered, structured list ready to
  *   render (JSON-serialisable) — the shape the Bootstrap 5 partial consumes.
  *
- * Note: the per-EDIT-page `switch` unset adjustments and the stream_view /
- * server_view overrides from topbar.php are intentionally NOT reproduced here —
+ * Note: the per-EDIT-page `switch` unset adjustments and the server_view
+ * override from topbar.php are intentionally NOT reproduced here (stream_view's
+ * per-type actions are: streamViewEntries()) —
  * they only apply to edit pages (stream, movie, serie, server, …), none of which
  * are Bootstrap 5-migrated table pages. When an edit page migrates, port its adjustment.
  *
@@ -31,6 +33,8 @@ use XcVm\Core\Module\TopbarRegistry;
  * @license AGPL-3.0 https://www.gnu.org/licenses/agpl-3.0.html
  */
 class Topbar {
+	use DatabaseAware;
+
 	/**
 	 * `clear_logs` table type per topbar page (BackupAjaxController::clearLogs).
 	 */
@@ -66,7 +70,7 @@ class Topbar {
 	 * Per-page dropdown configuration: `page => [label => [url, permission, attr]]`.
 	 * Verbatim copy of the legacy topbar.php literal; runtime bits come from $ctx.
 	 *
-	 * @param array{rID?:int|null,rSID?:int|null,rMobile?:bool,rImport?:bool} $ctx
+	 * @param array{rID?:int|null,rSID?:int|null,rMobile?:bool,rImport?:bool,rStreamType?:int,rSeriesID?:int} $ctx
 	 * @return array<string,array<string,array>>
 	 */
 	public static function config(array $ctx = []): array {
@@ -80,7 +84,7 @@ class Topbar {
 			'ondemand' => ['Manage Streams' => ['streams', 'streams'], 'Mass Delete' => ['mass_delete', 'mass_delete'], 'Mass Edit' => ['stream_mass', 'mass_edit_streams'], 'Stream Tools' => ['stream_tools', 'stream_tools'], 'Stream Error Logs' => ['stream_errors', 'stream_errors'], 'Export as CSV' => [null, null, 'id="btn-export-csv"'], 'Export as JSON' => [null, null, 'id="btn-export-json"']],
 			'streams' => ['Add Stream' => ['stream', 'add_stream'], 'Import & Review' => ($rMobile ? [] : ['review?type=1', 'import_streams']), 'Categories' => ['stream_categories', 'categories'], 'Channel Order' => ($rMobile ? [] : ['channel_order', 'channel_order']), "EPG's" => ['epgs', 'epg'], 'Fingerprint' => ['fingerprint', 'fingerprint'], 'On-Demand Scanner' => ['ondemand', 'streams'], 'Mass Delete' => ['mass_delete', 'mass_delete'], 'Mass Edit' => ['stream_mass', 'mass_edit_streams'], 'Mass Edit (Review)' => ['stream_review', 'mass_edit_streams'], 'Quick Tools' => ['quick_tools', 'quick_tools'], 'Stream Tools' => ['stream_tools', 'stream_tools'], 'Stream Error Logs' => ['stream_errors', 'stream_errors'], 'Export as CSV' => [null, null, 'id="btn-export-csv"'], 'Export as JSON' => [null, null, 'id="btn-export-json"']],
 			'created_channels' => ['Create Channel' => ['created_channel', 'create_channel'], 'Categories' => ['stream_categories', 'categories'], 'Channel Order' => ($rMobile ? [] : ['channel_order', 'channel_order']), 'Mass Delete' => ['mass_delete', 'mass_delete'], 'Mass Edit' => ['created_channel_mass', null], 'Export as CSV' => [null, null, 'id="btn-export-csv"'], 'Export as JSON' => [null, null, 'id="btn-export-json"']],
-			'stream_view' => ['Edit Stream' => ['stream?id=' . $rID, 'edit_stream'], 'Manage Streams' => ['streams', 'streams']],
+			'stream_view' => self::streamViewEntries($rID, (int) ($ctx['rStreamType'] ?? 1), (int) ($ctx['rSeriesID'] ?? 0)),
 			'stream_review' => [($rImport ? 'Save Changes' : 'Review Streams') => [null, null, 'id="btn-submit"']],
 			'panel_logs' => ['Download log' => [null, null, 'id="btn-download-log"'], 'Clear Logs' => [null, null, 'id="btn-clear-logs"']],
 			'movies' => ['Add Movie' => ['movie', 'add_movie'], 'Import & Review' => ($rMobile ? [] : ['review?type=2', 'import_movies']), 'Categories' => ['stream_categories', 'categories'], 'Channel Order' => ($rMobile ? [] : ['channel_order', 'channel_order']), 'Mass Delete' => ['mass_delete', 'mass_delete'], 'Mass Edit' => ['movie_mass', 'mass_sedits_vod'], 'Export as CSV' => [null, null, 'id="btn-export-csv"'], 'Export as JSON' => [null, null, 'id="btn-export-json"']],
@@ -186,6 +190,42 @@ class Topbar {
 		}
 
 		return $rDropdown;
+	}
+
+	/**
+	 * stream_view shows every kind of stream: live, movie, created channel,
+	 * radio and episode. Its actions go to the editor and the list of that kind
+	 * (a movie's "Edit" opens the movie form, not the live stream one), as the
+	 * legacy topbar did.
+	 *
+	 * @return array<string, array>
+	 */
+	public static function streamViewEntries(mixed $rID, int $rType, int $rSeriesID): array {
+		// A number only, as the legacy topbar had it: the id comes from the request.
+		$rID = intval($rID);
+		return match ($rType) {
+			2 => ['Edit Movie' => ['movie?id=' . $rID, 'edit_movie'], 'Manage Movies' => ['movies', 'movies']],
+			3 => ['Edit Channel' => ['created_channel?id=' . $rID, 'edit_cchannel'], 'Manage Channels' => ['created_channels', 'streams']],
+			4 => ['Edit Station' => ['radio?id=' . $rID, 'edit_radio'], 'Manage Stations' => ['radios', 'radio']],
+			5 => ['Edit Episode' => ['episode?id=' . $rID . '&sid=' . $rSeriesID, 'edit_episode'], 'View Episodes' => ['episodes?series=' . $rSeriesID, 'episodes'], 'Manage Series' => ['series', 'series']],
+			default => ['Edit Stream' => ['stream?id=' . $rID, 'edit_stream'], 'Manage Streams' => ['streams', 'streams']],
+		};
+	}
+
+	/**
+	 * The kind of stream stream_view?id= shows, and an episode's series, for
+	 * its topbar: [type, series id]. [1, 0] when the stream is not found.
+	 *
+	 * @return array{0:int,1:int}
+	 */
+	public static function streamKind(int $rID): array {
+		if ($rID <= 0) {
+			return [1, 0];
+		}
+		$db = self::db();
+		$db->query('SELECT `s`.`type`, `e`.`series_id` FROM `streams` `s` LEFT JOIN `streams_episodes` `e` ON `e`.`stream_id` = `s`.`id` WHERE `s`.`id` = ? LIMIT 1;', $rID);
+		$rRow = $db->get_row();
+		return is_array($rRow) ? [(int) ($rRow['type'] ?? 1) ?: 1, (int) ($rRow['series_id'] ?? 0)] : [1, 0];
 	}
 
 	/**

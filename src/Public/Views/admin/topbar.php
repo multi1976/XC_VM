@@ -16,11 +16,15 @@ use XcVm\Core\Util\AdminHelpers;
 use XcVm\Core\Util\Topbar;
 
 $xmTopbarPage = AdminHelpers::getPageName();
+// stream_view shows every kind of stream: its actions follow the kind.
+[$xmStreamType, $xmSeriesID] = $xmTopbarPage === 'stream_view' ? Topbar::streamKind(intval(RequestManager::get('id'))) : [1, 0];
 $xmTopbarItems = Topbar::items($xmTopbarPage, [
     'rMobile' => $rMobile ?? false,
     'rID' => RequestManager::get('id'),
     'rSID' => RequestManager::get('sid'),
     'rMulti' => RequestManager::has('multi'),
+    'rStreamType' => $xmStreamType,
+    'rSeriesID' => $xmSeriesID,
 ]);
 
 if (!empty($xmTopbarItems)):
