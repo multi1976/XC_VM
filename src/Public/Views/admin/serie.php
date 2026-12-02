@@ -82,6 +82,7 @@ $rTitle = $rIsEdit ? $rSeriesArr['title'] : ($rIsImport ? 'Import Series' : 'Add
                                 <div class="col-md-8">
                                     <label class="form-label" for="tmdb_search"><?= $language::get('tmdb_results'); ?></label>
                                     <select id="tmdb_search" class="form-select"></select>
+                                    <div class="form-text"><?= htmlspecialchars((string) ($language::get('tmdb_search_hint') ?: 'Type a name in the title, or paste a TMDb ID or link, or an IMDb ID (tt…) or link.'), ENT_QUOTES); ?></div>
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label" for="tmdb_language"><?= $language::get('language') ?: 'Language'; ?></label>
@@ -372,6 +373,25 @@ LayoutRenderer::renderFooter('admin');
             });
 
             // ---- TMDb search (type=series) ----
+            // One TMDb result as a line of the list: title and year as the year setting
+            // wants, then what tells look-alikes apart: the original title when it
+            // differs, the original language and the TMDb id.
+            function tmdbLabel(item) {
+                var name = item.name || '', t = name, date = item.first_air_date || '';
+                if (date) {
+                    var yr = date.substring(0, 4);
+                    t = yearAppend === 0 ? (name + ' (' + yr + ')') : (yearAppend === 1 ? (name + ' - ' + yr) : name);
+                }
+                var more = [];
+                if (item.original_name && item.original_name !== name) {
+                    more.push(item.original_name);
+                }
+                if (item.original_language) {
+                    more.push(item.original_language);
+                }
+                more.push('#' + item.id);
+                return t + ' · ' + more.join(' · ');
+            }
             var tmdbSearch = document.getElementById('tmdb_search');
             if (tmdbSearch) {
                 $('#tmdb_language').on('change', function() {
@@ -389,18 +409,13 @@ LayoutRenderer::renderFooter('admin');
                     }
                     $.getJSON('./api?action=tmdb_search&type=series&term=' + encodeURIComponent(term) + '&language=' + encodeURIComponent($('#tmdb_language').val()), function(data) {
                         if (!data || data.result !== true) {
-                            $('#tmdb_search').append(new Option('No results found', -1, true, true));
+                            $('#tmdb_search').append(new Option((data && data.error) || 'No results found', -1, true, true));
                             return;
                         }
                         var head = data.data.length > 0 ? ('Found ' + data.data.length + ' results') : 'No results found';
                         $('#tmdb_search').append(new Option(head, -1, true, true)).trigger('change');
                         $(data.data).each(function(i, item) {
-                            var t = item.name;
-                            if (item.first_air_date) {
-                                var yr = item.first_air_date.substring(0, 4);
-                                t = yearAppend === 0 ? (item.name + ' (' + yr + ')') : (yearAppend === 1 ? (item.name + ' - ' + yr) : item.name);
-                            }
-                            $('#tmdb_search').append(new Option(t, item.id, true, true));
+                            $('#tmdb_search').append(new Option(tmdbLabel(item), item.id, true, true));
                         });
                         $('#tmdb_search').val(-1).trigger('change');
                     });

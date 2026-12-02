@@ -77,6 +77,24 @@ class TmdbApiService {
 		$rTMDB ??= self::createClient($apiKey, $language);
 		$rByID = [];
 
+		// A TMDb link, an IMDb id or an IMDb link names one title: no search by words.
+		$rRef = self::titleRef($term);
+		if ($rRef !== null && in_array($type, ['movie', 'series'], true)) {
+			if ($rRef['type'] !== null && $rRef['type'] !== $type) {
+				return ['result' => false, 'error' => $rRef['type'] === 'movie' ? 'This is a TMDb movie link.' : 'This is a TMDb series link.'];
+			}
+			$rIDs = $rRef['tmdb'] !== null ? [$rRef['tmdb']] : self::findImdb((string) $rRef['imdb'], $type, $apiKey);
+			$rRows = [];
+			foreach ($rIDs as $rID) {
+				foreach (self::fetchByID($rTMDB, (string) $rID, $type, null) ?? [] as $rRow) {
+					if (is_array($rRow) && !empty($rRow['id'])) {
+						$rRows[] = $rRow;
+					}
+				}
+			}
+			return $rRows !== [] ? ['result' => true, 'data' => $rRows] : ['result' => false];
+		}
+
 		// Прямой поиск по числовому \TMDB ID
 		if (is_numeric($term) && in_array($type, ['movie', 'series', 'episode'])) {
 			$rResult = self::fetchByID($rTMDB, $term, $type, $season);
@@ -117,6 +135,74 @@ class TmdbApiService {
 		}
 
 		return ['result' => false];
+	}
+
+	/**
+	 * A search term that names one title: a TMDb link (themoviedb.org/movie/603,
+	 * /tv/1399, with or without a language path or a slug), an IMDb id (tt0133093)
+	 * or an IMDb link. Null for anything else, a bare number included (that one
+	 * is both an id and a title, see search()).
+	 *
+	 * @return array{tmdb:?int,imdb:?string,type:?string}|null type is the link's own (movie|series), null for IMDb
+	 */
+	public static function titleRef(string $rTerm): ?array {
+		$rTerm = trim($rTerm);
+		if (preg_match('~^https?://(?:www\.)?themoviedb\.org/(?:[a-z]{2}(?:-[A-Za-z]{2})?/)?(movie|tv)/(\d{1,10})(?:[-/?#].*)?$~i', $rTerm, $m)) {
+			return ['tmdb' => (int) $m[2], 'imdb' => null, 'type' => strtolower($m[1]) === 'tv' ? 'series' : 'movie'];
+		}
+		if (preg_match('~^(?:https?://(?:www\.|m\.)?imdb\.com/(?:[a-z]{2}/)?title/)?(tt\d{7,10})(?:[/?#].*)?$~i', $rTerm, $m)) {
+			return ['tmdb' => null, 'imdb' => strtolower($m[1]), 'type' => null];
+		}
+		return null;
+	}
+
+	/** @var (callable(string, array<string, string>): ?string)|null test seam: url, headers => body */
+	private static $rFetcher = null;
+
+	/** @param (callable(string, array<string, string>): ?string)|null $rFetcher */
+	public static function useFetcher(?callable $rFetcher): void {
+		self::$rFetcher = $rFetcher;
+	}
+
+	/**
+	 * The TMDb ids of an IMDb id (TMDb's find endpoint): a movie's for a movie
+	 * search, a series' for a series search. The PHP client has no find, so one
+	 * HTTPS GET of our own.
+	 *
+	 * @return list<int>
+	 */
+	private static function findImdb(string $rImdb, string $rType, string $rKey): array {
+		$rBearer = str_starts_with($rKey, 'eyJ');
+		$rUrl = 'https://api.themoviedb.org/3/find/' . rawurlencode($rImdb) . '?external_source=imdb_id' . ($rBearer ? '' : '&api_key=' . rawurlencode($rKey));
+		$rHeaders = ['Accept' => 'application/json'] + ($rBearer ? ['Authorization' => 'Bearer ' . $rKey] : []);
+		if (self::$rFetcher !== null) {
+			$rBody = (self::$rFetcher)($rUrl, $rHeaders);
+		} else {
+			$ch = curl_init($rUrl);
+			curl_setopt_array($ch, [
+				CURLOPT_RETURNTRANSFER => true,
+				CURLOPT_CONNECTTIMEOUT => 4,
+				CURLOPT_TIMEOUT => 8,
+				CURLOPT_FOLLOWLOCATION => false,
+				CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+				CURLOPT_HTTPHEADER => array_map(static fn (string $k, string $v): string => $k . ': ' . $v, array_keys($rHeaders), $rHeaders),
+			]);
+			$rBody = curl_exec($ch);
+			$rCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+			curl_close($ch);
+			if ($rCode !== 200) {
+				$rBody = null;
+			}
+		}
+		$rData = is_string($rBody) ? json_decode($rBody, true) : null;
+		$rList = is_array($rData) ? ($rData[$rType === 'series' ? 'tv_results' : 'movie_results'] ?? []) : [];
+		$rIDs = [];
+		foreach (is_array($rList) ? $rList : [] as $rItem) {
+			if (is_array($rItem) && (int) ($rItem['id'] ?? 0) > 0) {
+				$rIDs[] = (int) $rItem['id'];
+			}
+		}
+		return array_values(array_unique($rIDs));
 	}
 
 	/**
