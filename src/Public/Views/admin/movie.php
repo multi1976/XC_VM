@@ -78,6 +78,9 @@ $rTitle = $rIsEdit ? $rMovie['stream_display_name'] : ($rIsImport ? $language::g
                             <div class="col-md-9">
                                 <label class="form-label" for="stream_display_name"><?= $language::get('movie_name'); ?></label>
                                 <input type="text" class="form-control" id="stream_display_name" name="stream_display_name" required value="<?= $rIsEdit ? htmlspecialchars((string) $rMovie['stream_display_name'], ENT_QUOTES) : (RequestManager::has('title') ? htmlspecialchars((string) RequestManager::get('title'), ENT_QUOTES) : ''); ?>">
+                                <?php if ($rHasTmdb): ?>
+                                    <div class="form-text"><?= htmlspecialchars((string) ($language::get('tmdb_search_hint') ?: 'Searches TMDb: type a name, or paste a TMDb ID or link, or an IMDb ID (tt…) or link, then click outside.'), ENT_QUOTES); ?></div>
+                                <?php endif; ?>
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label" for="year"><?= $language::get('year'); ?></label>
@@ -89,7 +92,6 @@ $rTitle = $rIsEdit ? $rMovie['stream_display_name'] : ($rIsImport ? $language::g
                                 <div class="col-md-8">
                                     <label class="form-label" for="tmdb_search"><?= $language::get('tmdb_results'); ?></label>
                                     <select id="tmdb_search" class="form-select"></select>
-                                    <div class="form-text"><?= htmlspecialchars((string) ($language::get('tmdb_search_hint') ?: 'Type a name in the title, or paste a TMDb ID or link, or an IMDb ID (tt…) or link.'), ENT_QUOTES); ?></div>
                                 </div>
                                 <div class="col-md-4">
                                     <label class="form-label" for="tmdb_language"><?= $language::get('language') ?: 'Language'; ?></label>
