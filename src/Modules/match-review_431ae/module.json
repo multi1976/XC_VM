@@ -1,0 +1,14 @@
+{
+    "name": "match-review",
+    "title": "TMDb match review",
+    "hash_id": "431aee1ff30ff0470d7ca1e111494df5",
+    "description": "Lists the movies and episodes the VOD import matched to TMDb by name with a low similarity, or did not match: the few to check by hand, instead of every import. Reads the line the import writes in each item's Notes; no tables of its own.",
+    "version": "0.1.0",
+    "requires_core": ">=2.7.4",
+    "environment": "main",
+    "priority": 0,
+    "dependencies": [],
+    "optional_dependencies": [],
+    "has_navbar": true,
+    "has_settings": false
+}
