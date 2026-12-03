@@ -497,7 +497,8 @@ If your module runs operator-provided scripts, that is code execution as the `xc
 ## Troubleshooting
 
 Every decision core makes about your source is written to
-`/home/xc_vm/content/streams/<id>.errors` with a `[panel]` prefix:
+`/home/xc_vm/content/streams/<id>.errors` with a `[panel]` prefix. `#N` counts the
+stream's sources from 1, as Edit Stream lists them:
 
 | Message | Meaning |
 | --- | --- |

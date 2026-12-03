@@ -54,4 +54,13 @@ final class SourceOnAirTest extends TestCase {
 		[$rExit, $rOutput] = ProcessRunner::capture(['node', dirname(__DIR__) . '/Support/source-onair.cjs']);
 		$this->assertSame(0, $rExit, $rOutput);
 	}
+
+	public function testAWrongSourceIsMarkedInEditStream(): void {
+		[$rNodeExit] = ProcessRunner::capture(['node', '--version']);
+		if ($rNodeExit !== 0) {
+			$this->markTestSkipped('Node.js is required to exercise the Edit Stream script.');
+		}
+		[$rExit, $rOutput] = ProcessRunner::capture(['node', dirname(__DIR__) . '/Support/source-check.cjs']);
+		$this->assertSame(0, $rExit, $rOutput);
+	}
 }

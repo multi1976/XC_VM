@@ -1,0 +1,28 @@
+// Edit Stream: a source that cannot be right is marked as it is typed.
+// Runs the view's own sourceProblem() against the cases it must tell apart.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const view = fs.readFileSync(path.join(__dirname, '../../src/Public/Views/admin/stream.php'), 'utf8');
+const start = view.indexOf('        var srcText = {');
+const end = view.indexOf('        function markSource(row)', start);
+assert.ok(start > 0 && end > start, 'sourceProblem() is in stream.php');
+const code = view.slice(start, end).replace(/<\?=[\s\S]*?\?>/g, php => JSON.stringify(/'(source[a-z_]*)'/.exec(php)[1]));
+const ctx = {};
+vm.runInNewContext(code + '\nthis.sourceProblem = sourceProblem;', ctx);
+const p = ctx.sourceProblem;
+
+for (const ok of ['', '   ', 'http://a.test/live/u/p/1.ts', 'https://a.test:443/x.m3u8', 'golive://a.test:80/live/u/p/1.ts',
+    'golives://bandookk.ydns.eu:443/live/u/p/16404.ts', 'rtmp://a.test/app/key live=1', 'udp://239.0.0.1:1234', 'srt://a.test:9000']) {
+    assert.equal(p(ok), '', JSON.stringify(ok));
+}
+assert.equal(p('golives//bandookk.ydns.eu:443/live/u/p/1.ts'), 'source_missing_colon');
+assert.equal(p('http//a.test/1.ts'), 'source_missing_colon');
+assert.equal(p('bandookk.ydns.eu:443/live/u/p/1.ts'), 'source_no_scheme');
+assert.equal(p('://a.test/1.ts'), 'source_no_scheme');
+assert.equal(p('/live/u/p/1.ts'), 'source_no_scheme');
+assert.equal(p('http://a.test/live/u p/1.ts'), 'source_has_space');
+assert.equal(p('golives://a.test/live/world\\x/1.ts'), 'source_has_backslash');
+console.log('source-check: ok');

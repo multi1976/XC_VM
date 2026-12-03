@@ -201,7 +201,7 @@ final class StreamProcessSourceDriverTest extends TestCase {
 	public function testRefusedSourceIsSkippedAndLogged(): void {
 		$e = self::call('driverSpecEntries', 42, self::live(['enable_transcode' => 1]), [], 'acmedash://p/c', '1', ['seg_time' => 6, 'seg_list_size' => 8, 'seg_delete_threshold' => 4], null);
 		$this->assertSame([], $e);
-		$this->assertStringContainsString('source #1 skipped: transcoding is enabled', $this->errors());
+		$this->assertStringContainsString('source #2 skipped: transcoding is enabled', $this->errors(), 'counted from 1 in the log, as Edit Stream lists them');
 	}
 
 	public function testCoreSourceGetsNoDriverEntry(): void {

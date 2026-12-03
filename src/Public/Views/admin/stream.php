@@ -156,6 +156,7 @@ $rTitle = $rIsEdit ? $rStream['stream_display_name'] : ($rIsImport ? 'Import Str
                             #sources-list .src-onair .dot { width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
                             #sources-list .src-live .src-input { border-color: var(--bs-success); background-color: rgba(var(--bs-success-rgb), .07); }
                             #sources-list .src-starting .src-input { border-color: var(--bs-warning); }
+                            #sources-list .src-problem:not(:empty) { display: block; }
                         </style>
                         <div id="sources-list">
                             <?php foreach ($rSources as $rSource): ?>
@@ -168,6 +169,7 @@ $rTitle = $rIsEdit ? $rStream['stream_display_name'] : ($rIsImport ? 'Import Str
                                         <button class="btn btn-label-danger btn-src-remove" type="button"><i class="icon-base ti tabler-x"></i></button>
                                     </div>
                                     <div class="src-onair"></div>
+                                    <div class="src-problem invalid-feedback"></div>
                                     <div class="src-info small text-body-secondary mt-1"></div>
                                 </div>
                             <?php endforeach; ?>
@@ -985,6 +987,8 @@ LayoutRenderer::renderFooter('admin');
                 clone.querySelector('.src-input').value = '';
                 clone.querySelector('.src-info').innerHTML = '';
                 clone.querySelector('.src-onair').innerHTML = '';
+                clone.querySelector('.src-problem').textContent = '';
+                clone.querySelector('.src-input').classList.remove('is-invalid');
                 clone.classList.remove('src-live', 'src-starting', 'src-last');
                 list.appendChild(clone);
                 last = clone;
@@ -1425,6 +1429,54 @@ LayoutRenderer::renderFooter('admin');
         document.getElementById('direct_proxy').addEventListener('change', evaluateDirectSource);
         evaluateDirectSource();
 
+        // ---- a source that cannot be right: marked as it is typed, asked about on Save ----
+        // Kept loose: a scheme then :// (http, https, golive, rtmp, udp, …); for the
+        // web schemes no space and no backslash. rtmp:// may carry options after a space.
+        var srcText = {
+            colon: <?= json_encode((string) ($language::get('source_missing_colon') ?: 'The colon after the scheme is missing (http://, golive://).'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+            scheme: <?= json_encode((string) ($language::get('source_no_scheme') ?: 'It does not start with a scheme such as http://, https:// or golive://.'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+            space: <?= json_encode((string) ($language::get('source_has_space') ?: 'It has a space: an address cannot.'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+            slash: <?= json_encode((string) ($language::get('source_has_backslash') ?: 'It has a backslash: an address uses forward slashes (/).'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+            ask: <?= json_encode((string) ($language::get('sources_look_wrong') ?: 'Some sources look wrong (marked in red). Save anyway?'), JSON_HEX_TAG | JSON_HEX_AMP); ?>
+        };
+        function sourceProblem(v) {
+            v = String(v || '').trim();
+            if (v === '') {
+                return '';
+            }
+            var m = /^([a-z][a-z0-9+.-]*):\/\//i.exec(v);
+            if (!m) {
+                return /^[a-z][a-z0-9+.-]*\/\//i.test(v) ? srcText.colon : srcText.scheme;
+            }
+            if (/^(https?|golives?)$/i.test(m[1])) {
+                if (/\s/.test(v)) {
+                    return srcText.space;
+                }
+                if (v.indexOf('\\') !== -1) {
+                    return srcText.slash;
+                }
+            }
+            return '';
+        }
+        function markSource(row) {
+            var input = row.querySelector('.src-input'), note = row.querySelector('.src-problem');
+            var p = sourceProblem(input.value);
+            input.classList.toggle('is-invalid', p !== '');
+            note.textContent = p;
+            return p;
+        }
+        function badSources() {
+            return Array.prototype.slice.call(list.querySelectorAll('.source-row')).filter(function(r) { return markSource(r) !== ''; });
+        }
+        list.addEventListener('input', function(e) {
+            var row = e.target.closest ? e.target.closest('.source-row') : null;
+            if (row && e.target.classList.contains('src-input')) {
+                markSource(row);
+            }
+        });
+        badSources();
+        var sourcesConfirmed = false;
+
         // ---- submit ----
         document.getElementById('stream-form').addEventListener('submit', function(e) {
             e.preventDefault();
@@ -1436,6 +1488,17 @@ LayoutRenderer::renderFooter('admin');
                 xcToast(errText, 'error');
                 return;
             }
+            if (!isImport && !sourcesConfirmed && badSources().length) {
+                var form = e.target;
+                xcConfirm(srcText.ask).then(function(ok) {
+                    if (ok) {
+                        sourcesConfirmed = true;
+                        form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', {cancelable: true}));
+                    }
+                });
+                return;
+            }
+            sourcesConfirmed = false;
             document.getElementById('server_tree_data').value = JSON.stringify($('#server_tree').jstree(true).get_json('source', {
                 flat: true
             }));

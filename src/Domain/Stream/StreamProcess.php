@@ -1582,6 +1582,14 @@ class StreamProcess {
 	}
 
 	/**
+	 * A source's number in the stream's log, counted from 1 as Edit Stream
+	 * lists them (the spec and the commands keep the 0-based index).
+	 */
+	private static function sourceNumber($rLabel): string {
+		return is_numeric($rLabel) ? (string) ((int) $rLabel + 1) : (string) $rLabel;
+	}
+
+	/**
 	 * driverCommand() for a driver pick, or '' with the reason in the stream's
 	 * log when the pick is a refusal or the driver breaks the contract.
 	 *
@@ -1594,7 +1602,7 @@ class StreamProcess {
 			}
 			return self::driverCommand($rPick, $rCtx);
 		} catch (\Throwable $e) {
-			self::noteProducer($rStreamID, 'source #' . $rCtx['label'] . ' skipped: ' . $e->getMessage());
+			self::noteProducer($rStreamID, 'source #' . self::sourceNumber($rCtx['label']) . ' skipped: ' . $e->getMessage());
 			return '';
 		}
 	}
@@ -1983,14 +1991,14 @@ class StreamProcess {
 				$rNative['sourceFile'] = $rSourceFiles ? self::writeNativeSource($rNative, intval($i)) : null;
 				if ($rSourceFiles && $rNative['sourceFile'] === null) {
 					// Like every other way this code falls back, said in the stream's log.
-					self::noteProducer($rStreamID, 'source #' . $i . ': its source file could not be written, so its URL and fetch options are on the command line');
+					self::noteProducer($rStreamID, 'source #' . self::sourceNumber($i) . ': its source file could not be written, so its URL and fetch options are on the command line');
 				}
 				$rEntry['cmd'] = self::buildNativeLive($rNative);
 				if ($rBackend === 'auto') {
 					$rEntry['fallback_cmd'] = $rFFMPEG;
 				}
 			} elseif ($rNativeStream && !$rPortableMode) {
-				self::noteProducer($rStreamID, 'ffmpeg runs source #' . $i . ': ' . strtolower((string) parse_url($rStreamSource, PHP_URL_SCHEME)) . ':// is not a scheme the remuxer reads');
+				self::noteProducer($rStreamID, 'ffmpeg runs source #' . self::sourceNumber($i) . ': ' . strtolower((string) parse_url($rStreamSource, PHP_URL_SCHEME)) . ':// is not a scheme the remuxer reads');
 			}
 			if ($rPriority) {
 				$rProbeOptions = implode(' ', StreamUtils::getArguments($rProbeArguments, $rProtocol, 'fetch'));
