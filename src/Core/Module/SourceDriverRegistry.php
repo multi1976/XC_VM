@@ -121,6 +121,16 @@ final class SourceDriverRegistry {
 		self::$drivers = null;
 	}
 
+	/**
+	 * Every scheme this node can run: core's, then the drivers'. Edit Stream
+	 * uses it to mark a source whose scheme nothing reads (golivess://).
+	 *
+	 * @return string[]
+	 */
+	public static function schemes(): array {
+		return array_values(array_unique(array_merge(self::CORE_SCHEMES, array_keys(self::all()))));
+	}
+
 	/** @return array<string, array{driver: SourceDriverInterface, start_timeout: int, lb: bool}> */
 	private static function all(): array {
 		if (self::$drivers === null) {

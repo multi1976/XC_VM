@@ -9,7 +9,10 @@ const view = fs.readFileSync(path.join(__dirname, '../../src/Public/Views/admin/
 const start = view.indexOf('        var srcText = {');
 const end = view.indexOf('        function markSource(row)', start);
 assert.ok(start > 0 && end > start, 'sourceProblem() is in stream.php');
-const code = view.slice(start, end).replace(/<\?=[\s\S]*?\?>/g, php => JSON.stringify(/'(source[a-z_]*)'/.exec(php)[1]));
+const schemes = ['http', 'https', 'rtmp', 'udp', 'srt', 'golive', 'golives'];
+const code = view.slice(start, end).replace(/<\?=[\s\S]*?\?>/g, php => php.includes('SourceDriverRegistry::schemes()')
+    ? JSON.stringify(schemes)
+    : JSON.stringify({ source_unknown_scheme: 'unknown {scheme}', source_did_you_mean: 'meant {scheme}' }[/'(source[a-z_]*)'/.exec(php)[1]] ?? /'(source[a-z_]*)'/.exec(php)[1]));
 const ctx = {};
 vm.runInNewContext(code + '\nthis.sourceProblem = sourceProblem;', ctx);
 const p = ctx.sourceProblem;
@@ -25,4 +28,8 @@ assert.equal(p('://a.test/1.ts'), 'source_no_scheme');
 assert.equal(p('/live/u/p/1.ts'), 'source_no_scheme');
 assert.equal(p('http://a.test/live/u p/1.ts'), 'source_has_space');
 assert.equal(p('golives://a.test/live/world\\x/1.ts'), 'source_has_backslash');
+assert.equal(p('golivess://bandookk.ydns.eu:443/live/u/p/1.ts'), 'unknown golivess meant golives');
+assert.equal(p('htps://a.test/1.ts'), 'unknown htps meant https');
+assert.equal(p('xyz://a.test/1.ts'), 'unknown xyz');
+assert.equal(p('GOLIVE://a.test/1.ts'), '');
 console.log('source-check: ok');

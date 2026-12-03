@@ -16,6 +16,7 @@
 
 use XcVm\Core\Auth\Authorization;
 use XcVm\Core\Http\RequestManager;
+use XcVm\Core\Module\SourceDriverRegistry;
 use XcVm\Core\Module\StreamFormRegistry;
 use XcVm\Domain\Bouquet\BouquetService;
 use XcVm\Domain\Epg\EpgMerge;
@@ -1430,15 +1431,32 @@ LayoutRenderer::renderFooter('admin');
         evaluateDirectSource();
 
         // ---- a source that cannot be right: marked as it is typed, asked about on Save ----
-        // Kept loose: a scheme then :// (http, https, golive, rtmp, udp, …); for the
+        // A scheme this node reads (core's or a module driver's) then ://; for the
         // web schemes no space and no backslash. rtmp:// may carry options after a space.
         var srcText = {
             colon: <?= json_encode((string) ($language::get('source_missing_colon') ?: 'The colon after the scheme is missing (http://, golive://).'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
             scheme: <?= json_encode((string) ($language::get('source_no_scheme') ?: 'It does not start with a scheme such as http://, https:// or golive://.'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
             space: <?= json_encode((string) ($language::get('source_has_space') ?: 'It has a space: an address cannot.'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
             slash: <?= json_encode((string) ($language::get('source_has_backslash') ?: 'It has a backslash: an address uses forward slashes (/).'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+            unknown: <?= json_encode((string) ($language::get('source_unknown_scheme') ?: 'Nothing on this panel reads {scheme}://.'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+            meant: <?= json_encode((string) ($language::get('source_did_you_mean') ?: 'Did you mean {scheme}://?'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
             ask: <?= json_encode((string) ($language::get('sources_look_wrong') ?: 'Some sources look wrong (marked in red). Save anyway?'), JSON_HEX_TAG | JSON_HEX_AMP); ?>
         };
+        var srcSchemes = <?= json_encode(array_values(SourceDriverRegistry::schemes())); ?>;
+        function schemeDistance(a, b) {
+            var row = [], i, j, prev, tmp;
+            for (j = 0; j <= b.length; j++) row[j] = j;
+            for (i = 1; i <= a.length; i++) {
+                prev = row[0];
+                row[0] = i;
+                for (j = 1; j <= b.length; j++) {
+                    tmp = row[j];
+                    row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+                    prev = tmp;
+                }
+            }
+            return row[b.length];
+        }
         function sourceProblem(v) {
             v = String(v || '').trim();
             if (v === '') {
@@ -1447,6 +1465,11 @@ LayoutRenderer::renderFooter('admin');
             var m = /^([a-z][a-z0-9+.-]*):\/\//i.exec(v);
             if (!m) {
                 return /^[a-z][a-z0-9+.-]*\/\//i.test(v) ? srcText.colon : srcText.scheme;
+            }
+            var scheme = m[1].toLowerCase();
+            if (srcSchemes.indexOf(scheme) === -1) {
+                var near = srcSchemes.filter(function(k) { return schemeDistance(scheme, k) === 1; });
+                return srcText.unknown.replace('{scheme}', scheme) + (near.length ? ' ' + srcText.meant.replace('{scheme}', near.join(':// / ')) : '');
             }
             if (/^(https?|golives?)$/i.test(m[1])) {
                 if (/\s/.test(v)) {
