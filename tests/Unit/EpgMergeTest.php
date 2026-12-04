@@ -268,8 +268,9 @@ final class EpgMergeTest extends TestCase {
 			$GLOBALS['db'] = $previous;
 			proc_terminate($process);
 			proc_close($process);
-			foreach (glob($dir . '*') as $file) {
-				unlink($file);
+			// The import also leaves the sources' programme previews (epg_preview/).
+			foreach (array_merge(glob($dir . 'epg_preview/*') ?: [], glob($dir . '*') ?: []) as $file) {
+				is_dir($file) ? rmdir($file) : unlink($file);
 			}
 			rmdir($dir);
 		}

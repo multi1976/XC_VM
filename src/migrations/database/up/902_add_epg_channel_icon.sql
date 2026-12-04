@@ -1,0 +1,1 @@
+ALTER TABLE `epg_channels` ADD COLUMN IF NOT EXISTS `icon` varchar(1000) DEFAULT NULL;

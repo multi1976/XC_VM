@@ -1,0 +1,14 @@
+{
+    "name": "channel-matcher",
+    "title": "Channel Matcher",
+    "hash_id": "aa3424dc708a7ab9dd53a40bd13b58e6",
+    "description": "EPG for many channels at once, with a review: the channels of a category against the channels of an EPG source, each with its best matches and how alike they are, what the guide is airing on them now, and an undo. Nothing is stored until the rows kept are applied.",
+    "version": "0.1.0",
+    "requires_core": ">=2.7.4",
+    "environment": "main",
+    "priority": 0,
+    "dependencies": [],
+    "optional_dependencies": [],
+    "has_navbar": true,
+    "has_settings": false
+}

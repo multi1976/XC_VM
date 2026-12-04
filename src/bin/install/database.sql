@@ -636,6 +636,7 @@ CREATE TABLE IF NOT EXISTS `epg_channels` (
   `channel_id` varchar(64) DEFAULT NULL,
   `name` varchar(256) DEFAULT NULL,
   `langs` mediumtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin,
+  `icon` varchar(1000) DEFAULT NULL,
   KEY `id` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

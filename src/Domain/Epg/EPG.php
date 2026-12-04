@@ -51,11 +51,27 @@ class EPG {
 	}
 
 	/**
-	 * Return the parsed EPG data (channels and programmes).
+	 * What getData() read of the programmes between $rPreviewFrom and
+	 * $rPreviewTo, when asked: channel id => [[start, stop, title], …], up to
+	 * PREVIEW_PER_CHANNEL each. Lets a channel not yet bound to a stream show
+	 * what it is airing (the module that matches streams to EPG channels).
+	 *
+	 * @var array<string, list<array{0: int, 1: int, 2: string}>>
+	 */
+	public array $rPreview = [];
+
+	public const PREVIEW_PER_CHANNEL = 48;
+
+	/**
+	 * Return the parsed EPG data (channels and programmes). A channel's
+	 * `icon` is its first `<icon src>` (http/https only), '' without one.
+	 * With $rPreviewFrom/$rPreviewTo, the programmes in that window are kept
+	 * in $rPreview as well.
 	 *
 	 * @return array Parsed EPG data.
 	 */
-	public function getData() {
+	public function getData(?int $rPreviewFrom = null, ?int $rPreviewTo = null) {
+		$this->rPreview = [];
 		$rOutput = [];
 		$channelCount = 0;
 
@@ -74,9 +90,11 @@ class EPG {
 				$displayName = !empty($rData->{'display-name'}) ? trim((string) $rData->{'display-name'}) : 'Unknown';
 
 				if (!array_key_exists($rChannelID, $rOutput)) {
+					$rIcon = isset($rData->icon) ? trim((string) $rData->icon->attributes()->src) : '';
 					$rOutput[$rChannelID] = [
 						'display_name' => $displayName,
-						'langs'        => []
+						'langs'        => [],
+						'icon'         => preg_match('#^https?://[^\s"<>]+$#i', $rIcon) === 1 && strlen($rIcon) <= 1000 ? $rIcon : '',
 					];
 					$channelCount++;
 				}
@@ -102,6 +120,14 @@ class EPG {
 				$lang = (string) $rTitle->attributes()->lang;
 				if (!empty($lang) && !in_array($lang, $rOutput[$rChannelID]['langs'], true)) {
 					$rOutput[$rChannelID]['langs'][] = $lang;
+				}
+			}
+
+			if ($rPreviewFrom !== null && $rPreviewTo !== null && count($this->rPreview[$rChannelID] ?? []) < self::PREVIEW_PER_CHANNEL) {
+				$rStart = strtotime((string) $rData->attributes()->start);
+				$rStop = strtotime((string) $rData->attributes()->stop);
+				if ($rStart !== false && $rStop !== false && $rStop > $rStart && $rStop > $rPreviewFrom && $rStart < $rPreviewTo) {
+					$this->rPreview[$rChannelID][] = [$rStart, $rStop, mb_substr(trim((string) $rData->title[0]), 0, 120)];
 				}
 			}
 		}

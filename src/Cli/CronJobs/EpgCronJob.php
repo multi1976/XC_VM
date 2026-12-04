@@ -119,6 +119,33 @@ class EpgCronJob implements CommandInterface {
 		return 0;
 	}
 
+	/**
+	 * A source's programmes of the next day and a half, for every channel
+	 * (bound to a stream or not): TMP_PATH/epg_preview/<id>.json, written
+	 * whole or not at all (not under EPG_PATH: the run's cleanup removes what
+	 * it did not write after the sources). The source's offset (minutes) is
+	 * applied, as to its listings.
+	 *
+	 * @param array<string, list<array{0: int, 1: int, 2: string}>> $rPreview
+	 */
+	public static function writePreview(int $rID, array $rPreview, int $rOffset): void {
+		$rDir = TMP_PATH . 'epg_preview/';
+		if (!is_dir($rDir) && !@mkdir($rDir, 0775, true)) {
+			return;
+		}
+		foreach ($rPreview as &$rProgrammes) {
+			foreach ($rProgrammes as &$rProgramme) {
+				$rProgramme[0] += $rOffset * 60;
+				$rProgramme[1] += $rOffset * 60;
+			}
+		}
+		unset($rProgrammes, $rProgramme);
+		$rPath = $rDir . $rID . '.json';
+		if (@file_put_contents($rPath . '.tmp', (string) json_encode($rPreview, JSON_INVALID_UTF8_SUBSTITUTE)) !== false) {
+			@rename($rPath . '.tmp', $rPath);
+		}
+	}
+
 	/** Fetch inputs first, preserve failed snapshots, then rebuild virtual guides. */
 	public function importSources(?int $requested = null): void {
 		$db = self::db();
@@ -138,13 +165,14 @@ class EpgCronJob implements CommandInterface {
 				continue;
 			}
 			$epg = new EPG($source['epg_file']);
-			if (!$epg->rValid || !($metadata = $epg->getData())) {
+			if (!$epg->rValid || !($metadata = $epg->getData(time() - 3600, time() + 36 * 3600))) {
 				$failed[] = $id;
 				$this->printLog("[EPG] Keeping last valid data for failed source $id");
 				continue;
 			}
 			$source['data'] = json_encode($metadata);
 			$valid[$id] = true;
+			self::writePreview((int) $id, $epg->rPreview, (int) ($source['offset'] ?? 0));
 		}
 		unset($source);
 		$sources = EpgSelectionGuide::resolve($sources, $streams);
@@ -181,7 +209,7 @@ class EpgCronJob implements CommandInterface {
 					try {
 						$this->saveImport('DELETE FROM `epg_channels` WHERE `epg_id` = ?;', [$id]);
 						foreach (json_decode($source['data'], true) as $channel => $metadata) {
-							$this->saveImport('INSERT INTO `epg_channels` (`epg_id`,`channel_id`,`name`,`langs`) VALUES(?,?,?,?);', [$id, $channel, $metadata['display_name'], json_encode($metadata['langs'])]);
+							$this->saveImport('INSERT INTO `epg_channels` (`epg_id`,`channel_id`,`name`,`langs`,`icon`) VALUES(?,?,?,?,?);', [$id, $channel, $metadata['display_name'], json_encode($metadata['langs']), (string) ($metadata['icon'] ?? '')]);
 						}
 						if ($batches) {
 							foreach (array_keys($epg->rParsedChannels) as $channel) {
