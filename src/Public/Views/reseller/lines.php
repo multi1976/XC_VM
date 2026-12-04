@@ -444,7 +444,7 @@ LayoutRenderer::renderFooter('reseller');
                     render: function(d, t, row) {
                         var items = '';
                         items += '<a class="dropdown-item" href="line?id=' + encodeURIComponent(row.id) + '">' + esc(lang.edit) + '</a>';
-                        if (canDownload) { items += '<a class="dropdown-item js-download" href="javascript:void(0);" data-user="' + esc(row.username) + '" data-pass="' + esc(row.password) + '">' + esc(lang.download) + '</a>'; }
+                        if (canDownload) { items += '<a class="dropdown-item js-download" href="javascript:void(0);" data-user="' + esc(row.username) + '" data-pass="' + esc(row.password) + '" data-epg="' + esc(row.epg_url || '') + '">' + esc(lang.download) + '</a>'; }
                         items += '<a class="dropdown-item js-whatsapp" href="javascript:void(0);" data-user="' + esc(row.username) + '" data-contact="' + esc(row.contact || '') + '" data-expunix="' + esc(row.exp_unix || '') + '"><i class="icon-base ti tabler-brand-whatsapp text-success me-1"></i>' + esc(lang.whatsapp) + '</a>';
                         items += '<div class="dropdown-divider"></div>';
                         if (canLive && row.active_connections > 0) { items += '<a class="dropdown-item js-act" href="javascript:void(0);" data-sub="kill_line" data-id="' + esc(row.id) + '">' + esc(lang.kill) + '</a>'; }
@@ -646,7 +646,8 @@ LayoutRenderer::renderFooter('reseller');
             var base = (siteUrl ? siteUrl : window.location.origin).replace(/\/+$/, '');
             var m3uPlus = base + '/get.php?username=' + encodeURIComponent(u) + '&password=' + encodeURIComponent(p) + '&type=m3u_plus&output=ts';
             var m3uSimple = base + '/get.php?username=' + encodeURIComponent(u) + '&password=' + encodeURIComponent(p) + '&type=m3u&output=ts';
-            var epgLink = base + '/xmltv.php?username=' + encodeURIComponent(u) + '&password=' + encodeURIComponent(p);
+            // The line's EPG token link when token links are on: no username or password in it.
+            var epgLink = this.getAttribute('data-epg') || (base + '/xmltv.php?username=' + encodeURIComponent(u) + '&password=' + encodeURIComponent(p));
 
             var elM3uPlus = document.getElementById('quick_m3u_plus');
             if (elM3uPlus) elM3uPlus.value = m3uPlus;

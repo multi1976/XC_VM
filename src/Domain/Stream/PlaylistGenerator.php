@@ -5,6 +5,7 @@ namespace XcVm\Domain\Stream;
 use XcVm\Core\Config\DomainResolver;
 use XcVm\Core\Util\Encryption;
 use XcVm\Core\Util\ImageUtils;
+use XcVm\Core\Util\PublicLinks;
 use XcVm\Infrastructure\Database\DatabaseAware;
 
 /**
@@ -299,7 +300,9 @@ class PlaylistGenerator {
 			echo $rData;
 		} else {
 			if (!empty($rDeviceInfo['device_header'])) {
-				$epgUrl = $rDomainName . 'epg/' . $rUserInfo['username'] . '/' . $rUserInfo['password'];
+				// A token of the line's own when EPG token links are on: the
+				// header no longer carries its username and password.
+				$epgUrl = PublicLinks::epgUrl($rUserInfo, $rDomainName) ?? ($rDomainName . 'epg/' . $rUserInfo['username'] . '/' . $rUserInfo['password']);
 				$isM3UFormat = (strpos($rDeviceInfo['device_header'], '#EXTM3U') !== false);
 				if ($isM3UFormat && strpos($rDeviceInfo['device_header'], 'x-tvg-url') === false) {
 					$rDeviceInfo['device_header'] = str_replace('#EXTM3U', '#EXTM3U x-tvg-url="' . $epgUrl . '"', $rDeviceInfo['device_header']);

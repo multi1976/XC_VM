@@ -9,7 +9,9 @@ use XcVm\Core\Error\ErrorResponder;
 use XcVm\Core\Http\RequestManager;
 use XcVm\Core\Util\GeoIP;
 use XcVm\Core\Util\NetworkUtils;
+use XcVm\Core\Util\PublicLinks;
 use XcVm\Domain\Bouquet\BouquetService;
+use XcVm\Domain\User\UserRepository;
 
 /**
  * EpgApiController — epg api controller
@@ -42,7 +44,19 @@ class EpgApiController extends BaseApiController {
 		$rGZ = !empty(RequestManager::get('gzip')) && intval(RequestManager::get('gzip')) == 1;
 		$rUsername = RequestManager::get('username') ?? '';
 
-		$rUserInfo = $this->authenticate($rIP);
+		// `epg.php?t=…`: a line's EPG token, which opens its EPG and nothing
+		// else (Core\Util\PublicLinks). A token that opens nothing is refused
+		// as credentials are, without asking for any.
+		$rEpgToken = RequestManager::get('t');
+		if (is_string($rEpgToken) && $rEpgToken !== '') {
+			$rLineID = PublicLinks::lineForEpgToken($rEpgToken);
+			$rUserInfo = $rLineID ? UserRepository::getUserInfo($rLineID, null, null, false, false, $rIP) : null;
+			if (!$rUserInfo) {
+				generateError('INVALID_CREDENTIALS');
+			}
+		} else {
+			$rUserInfo = $this->authenticate($rIP);
+		}
 
 		if (!$rUserInfo) {
 			$rPassword = RequestManager::get('password');

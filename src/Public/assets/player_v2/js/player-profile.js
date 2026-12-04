@@ -125,7 +125,7 @@ window.PlayerProfile = (function () {
       }
 
       if (epgUrlInput) {
-        epgUrlInput.value = `${serverBase}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`;
+        epgUrlInput.value = epgUrlInput.getAttribute('data-token-url') || `${serverBase}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`;
       }
     };
 

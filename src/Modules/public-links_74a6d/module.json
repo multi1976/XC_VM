@@ -1,0 +1,14 @@
+{
+    "name": "public-links",
+    "title": "Public Links",
+    "hash_id": "74a6d93097b65a2349ed4a77fec4db09",
+    "description": "The links the panel gives out for the EPG and channel icons: an EPG link per line with a token of its own instead of the line's username and password, the address the EPG and images are served from, and a tool that keeps the channel icons that still live on other hosts on this panel.",
+    "version": "0.1.0",
+    "requires_core": ">=2.7.4",
+    "environment": "main",
+    "priority": 0,
+    "dependencies": [],
+    "optional_dependencies": [],
+    "has_navbar": true,
+    "has_settings": false
+}

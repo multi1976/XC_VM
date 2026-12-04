@@ -1,6 +1,7 @@
 <?php
 
 use XcVm\Core\Config\SettingsManager;
+use XcVm\Core\Util\PublicLinks;
 
 $code = $_SERVER['XC_CODE'] ?? '';
 $baseUrl = $code ? '/' . $code . '/' : '';
@@ -8,6 +9,8 @@ $assetsPath = $baseUrl . 'assets/';
 
 $username = htmlspecialchars($lineData['username'] ?? '');
 $password = htmlspecialchars($lineData['password'] ?? '');
+// The line's EPG token link when token links are on: no username or password in it.
+$epgTokenUrl = (string) PublicLinks::epgUrl($lineData, $serverPublicUrl ?? null);
 $maxCons = max(1, (int)($lineData['max_connections'] ?? 1));
 $connPercent = min(100, (int)(($activeConsCount / $maxCons) * 100));
 $connProgressColor = $connPercent >= 100 ? 'bg-danger' : ($connPercent >= 75 ? 'bg-warning' : 'bg-primary');
@@ -512,7 +515,8 @@ $connProgressColor = $connPercent >= 100 ? 'bg-danger' : ($connPercent >= 75 ? '
                   type="text"
                   id="epg-generated-url"
                   class="form-control"
-                  value="<?= htmlspecialchars($serverPublicUrl) ?>/xmltv.php?username=<?= $username ?>&password=<?= $password ?>"
+                  data-token-url="<?= htmlspecialchars($epgTokenUrl) ?>"
+                  value="<?= $epgTokenUrl !== '' ? htmlspecialchars($epgTokenUrl) : htmlspecialchars($serverPublicUrl) . '/xmltv.php?username=' . $username . '&password=' . $password ?>"
                   readonly />
                 <button class="btn btn-outline-primary" type="button" data-copy-target="epg-generated-url">
                   <i class="icon-base bx bx-copy icon-sm me-1"></i> Copy EPG URL

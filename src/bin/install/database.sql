@@ -694,6 +694,21 @@ CREATE TABLE IF NOT EXISTS `telegram_chats` (
 -- --------------------------------------------------------
 
 --
+-- Table structure for table `line_epg_tokens`
+-- A line's EPG link token (Core\Util\PublicLinks): it opens the line's EPG only.
+--
+
+CREATE TABLE IF NOT EXISTS `line_epg_tokens` (
+  `user_id` int(11) NOT NULL,
+  `token` char(32) NOT NULL,
+  `created_at` int(11) NOT NULL,
+  PRIMARY KEY (`user_id`),
+  UNIQUE KEY `token` (`token`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_bin;
+
+-- --------------------------------------------------------
+
+--
 -- Table structure for table `line_reminders`
 --
 
@@ -1790,7 +1805,10 @@ CREATE TABLE IF NOT EXISTS `settings` (
   `dashboard_alerts_count` smallint unsigned NOT NULL DEFAULT 4,
   `dashboard_alert_history` tinyint(1) NOT NULL DEFAULT 1,
   `dashboard_alert_history_count` smallint unsigned NOT NULL DEFAULT 20,
-  `disable_table_responsive` tinyint(1) DEFAULT '0'
+  `disable_table_responsive` tinyint(1) DEFAULT '0',
+  `epg_token_links` tinyint(1) DEFAULT '0',
+  `epg_base_url` varchar(255) DEFAULT '',
+  `images_base_url` varchar(255) DEFAULT ''
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
 
 --

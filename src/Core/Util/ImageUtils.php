@@ -30,6 +30,12 @@ class ImageUtils {
 			return '';
 		}
 		if (substr($rURL, 0, 2) == 's:') {
+			// One address for every image when one is set (images_base_url):
+			// not the address of the server that keeps them.
+			$rBase = PublicLinks::imagesBase();
+			if ($rBase !== null) {
+				return $rBase . 'images/' . basename($rURL);
+			}
 			$rSplit = explode(':', $rURL, 3);
 			$rServerURL = ServerRepository::getPublicURL(intval($rSplit[1]), $rForceProtocol);
 			if ($rServerURL) {

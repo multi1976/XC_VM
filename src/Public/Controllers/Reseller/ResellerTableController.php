@@ -7,6 +7,7 @@ use XcVm\Core\Auth\AuthRepository;
 use XcVm\Core\Config\SettingsManager;
 use XcVm\Core\Http\RequestManager;
 use XcVm\Core\Util\NetworkUtils;
+use XcVm\Core\Util\PublicLinks;
 use XcVm\Domain\Device\EnigmaService;
 use XcVm\Domain\Device\MagService;
 use XcVm\Domain\Line\ActiveCodeService;
@@ -324,6 +325,8 @@ class ResellerTableController extends BaseResellerController {
 							'id' => (int) $rRow['id'],
 							'username' => $rRow['username'],
 							'password' => $rRow['password'],
+							// The line's EPG token link, '' when token links are off.
+							'epg_url' => PublicLinks::settings()['epg_tokens'] ? (string) PublicLinks::epgUrl($rRow, ServerRepository::getPublicURL()) : '',
 							'owner_name' => $rRow['owner_name'],
 							'member_id' => (int) $rRow['member_id'],
 							'indirect' => $rIndirect,

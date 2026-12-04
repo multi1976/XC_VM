@@ -13,6 +13,7 @@ use XcVm\Core\Http\RequestManager;
 use XcVm\Core\Module\TableRegistry;
 use XcVm\Core\Reference\StatusBadge;
 use XcVm\Core\Util\NetworkUtils;
+use XcVm\Core\Util\PublicLinks;
 use XcVm\Domain\Device\EnigmaService;
 use XcVm\Domain\Device\MagService;
 use XcVm\Domain\Epg\EpgService;
@@ -573,6 +574,8 @@ class TableController extends BaseAdminController {
 							"id" => (int) $rRow["id"],
 							"username" => $rRow["username"],
 							"password" => $rRow["password"],
+							// The line's EPG token link, '' when token links are off.
+							"epg_url" => PublicLinks::settings()['epg_tokens'] ? (string) PublicLinks::epgUrl($rRow, ServerRepository::getPublicURL()) : '',
 							"owner_name" => $rRow["owner_name"],
 							"member_id" => (int) $rRow["member_id"],
 							"status" => $rStatus,
