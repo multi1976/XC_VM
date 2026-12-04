@@ -539,7 +539,7 @@ if ($rExtension) {
 					$rChannelInfo['redirect_id'] = $rProxyID;
 				}
 
-				$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rChannelInfo['redirect_id'], ($rChannelInfo['originator_id'] ?? null), $rForceHTTP, $rUserID);
+				$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rChannelInfo['redirect_id'], ($rChannelInfo['originator_id'] ?? null), $rForceHTTP, $rUserID, ['country' => $rCountryCode, 'categories' => $rChannelInfo['category_id'] ?? null]);
 				$rStreamInfo = json_decode($rChannelInfo['stream_info'] ?? '', true);
 				$rVideoCodec = ($rStreamInfo['codecs']['video']['codec_name'] ?? 'h264');
 
@@ -575,7 +575,7 @@ if ($rExtension) {
 										$rAdaptiveInfo['redirect_id'] = $rProxyID;
 									}
 
-									$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rAdaptiveInfo['redirect_id'], ($rAdaptiveInfo['originator_id'] ?? null), $rForceHTTP, $rUserID);
+									$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rAdaptiveInfo['redirect_id'], ($rAdaptiveInfo['originator_id'] ?? null), $rForceHTTP, $rUserID, ['country' => $rCountryCode, 'categories' => $rAdaptiveInfo['category_id'] ?? null]);
 								} else {
 									$rAdaptiveInfo = $rChannelInfo;
 								}
@@ -669,7 +669,7 @@ if ($rExtension) {
 					$rChannelInfo['redirect_id'] = $rProxyID;
 				}
 
-				$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rChannelInfo['redirect_id'], ($rChannelInfo['originator_id'] ?? null), $rForceHTTP, $rUserID);
+				$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rChannelInfo['redirect_id'], ($rChannelInfo['originator_id'] ?? null), $rForceHTTP, $rUserID, ['country' => $rCountryCode, 'categories' => $rChannelInfo['category_id'] ?? null]);
 
 				if ($rChannelInfo['direct_proxy']) {
 					$rChannelInfo['bitrate'] = (json_decode($rChannelInfo['movie_properties'] ?? '', true)['duration_secs'] ?? 0);
@@ -721,7 +721,7 @@ if ($rExtension) {
 				$rRedirectID = $rProxyID;
 			}
 
-			$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rRedirectID, ($rOriginatorID ?: null), $rForceHTTP, $rUserID);
+			$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rRedirectID, ($rOriginatorID ?: null), $rForceHTTP, $rUserID, ['country' => $rCountryCode, 'categories' => null]);
 			// `start` goes into the token and the redirect as it came, so only the
 			// three forms timeshift.php reads pass: a unix time, YYYYMMDD-H, Y-m-d:H-i,
 			// with or without seconds.
@@ -819,7 +819,7 @@ if ($rExtension) {
 					$rChannelInfo['redirect_id'] = $rProxyID;
 				}
 
-				$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rChannelInfo['redirect_id'], ($rChannelInfo['originator_id'] ?? null), $rForceHTTP, $rUserID);
+				$rURL = StreamRedirector::getStreamingURL($rSettings, $rServers, $rChannelInfo['redirect_id'], ($rChannelInfo['originator_id'] ?? null), $rForceHTTP, $rUserID, ['country' => $rCountryCode, 'categories' => $rChannelInfo['category_id'] ?? null]);
 				$rTokenData = ['stream_id' => $rStreamID, 'sub_id' => intval($rRequest['sid'] ?? 0), 'webvtt' => intval($rRequest['webvtt'] ?? 0), 'expires' => time() + 5];
 				$rToken = ViewerKey::mint(json_encode($rTokenData), $rServers, (int) (($rChannelInfo['originator_id'] ?? 0) ?: $rChannelInfo['redirect_id']), $rSettings);
 				header('Location: ' . $rURL . '/subauth/' . $rToken);

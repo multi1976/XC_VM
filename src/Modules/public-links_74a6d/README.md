@@ -1,6 +1,6 @@
 # Public Links
 
-The links the panel gives out for the EPG and the channel icons.
+The links the panel gives out: the EPG, the channel icons, and the domain a viewer is sent to (domain rules).
 
 **Profile → Public Links** (needs the `settings` permission).
 
@@ -40,6 +40,35 @@ instead of `…/epg/<username>/<password>` (the playlist header) or
   jpg and png only; an icon that cannot be fetched keeps its link and is listed.
   New and edited channels are kept on the panel already when *Download images*
   is on in Settings.
+
+## Domain rules
+
+Which domain a viewer is sent to when a channel is opened. The panel still
+picks the load balancer (its usual balancing, GeoIP, load); a rule picks the
+name the redirect uses for it.
+
+1. The viewer's country has a rule (`DE → de-domain.com`): that domain, for
+   every category.
+2. Else the first of the channel's categories with a rule
+   (`Albania → al-domain.com`).
+3. Else no rule: the server's usual address.
+
+The name used is the server's own hostname in that domain, from its
+**Domain Name** list (Servers → Edit): add `lb-de.de-domain.com` to the German
+load balancer's list, *after* the address it already has (the first entry
+stays its usual address). A server with no hostname in the rule's domain keeps
+its usual address, so a rule never sends a viewer to a name that does not
+reach the server. In DNS each hostname is an A record to that server's IP.
+
+The page shows, for each domain, the hostname each server has in it; **Check
+DNS** resolves them and compares with each server's IP; **Where would a viewer
+be sent?** shows, for a country and a stream id, the rule and the hostname on
+every server the stream runs on.
+
+Applied where the panel redirects a viewer to a server: live, adaptive,
+movies and series, catch-up (country rules only), subtitles. The rules are the
+setting `domain_rules` (migration `901_add_domain_rules`), read by
+`Streaming\Routing\DomainRules`.
 
 ## Where it lives
 

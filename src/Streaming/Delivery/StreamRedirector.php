@@ -5,6 +5,7 @@ namespace XcVm\Streaming\Delivery;
 use XcVm\Domain\Bouquet\BouquetService;
 use XcVm\Domain\Server\ProxyRoute;
 use XcVm\Domain\Stream\ConnectionTracker;
+use XcVm\Streaming\Routing\DomainRules;
 
 /**
  * StreamRedirector — stream redirector
@@ -184,7 +185,12 @@ class StreamRedirector {
 		return ($rOutput !== [] ? $rOutput : false);
 	}
 
-	public static function getStreamingURL($rSettings, $rServers, $rServerID = null, $rOriginatorID = null, $rForceHTTP = false, $rUserID = null) {
+	/**
+	 * The base URL of a redirect to $rServerID. $rRoute ['country' => ISO
+	 * code, 'categories' => the stream's category_id] lets a domain rule
+	 * pick the hostname (Streaming\Routing\DomainRules).
+	 */
+	public static function getStreamingURL($rSettings, $rServers, $rServerID = null, $rOriginatorID = null, $rForceHTTP = false, $rUserID = null, ?array $rRoute = null) {
 		//$rUserID is used to redirect clients with different subdomain to the LB server
 		if (!isset($rServerID)) {
 			$rServerID = SERVER_ID;
@@ -200,7 +206,12 @@ class StreamRedirector {
 		}
 		$rDomain = null;
 		$rHost = defined('HOST') ? (string) HOST : '';
-		if ($rHost !== '' && in_array(strtolower($rHost), array_map('strtolower', $rServers[$rServerID]['domains']['urls']))) {
+		// $rRoute (country, categories): a domain rule's hostname on this
+		// server first, when it has one (Streaming\Routing\DomainRules).
+		$rRouted = $rRoute === null ? null : DomainRules::host($rServers[$rServerID], $rRoute['country'] ?? null, $rRoute['categories'] ?? null, $rUserID ? (int) $rUserID : null);
+		if ($rRouted !== null) {
+			$rDomain = $rRouted;
+		} elseif ($rHost !== '' && in_array(strtolower($rHost), array_map('strtolower', $rServers[$rServerID]['domains']['urls']))) {
 			$rDomain = $rHost;
 		} else {
 			if ($rServers[$rServerID]['random_ip'] && 0 < count($rServers[$rServerID]['domains']['urls'])) {

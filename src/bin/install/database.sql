@@ -1808,7 +1808,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
   `disable_table_responsive` tinyint(1) DEFAULT '0',
   `epg_token_links` tinyint(1) DEFAULT '0',
   `epg_base_url` varchar(255) DEFAULT '',
-  `images_base_url` varchar(255) DEFAULT ''
+  `images_base_url` varchar(255) DEFAULT '',
+  `domain_rules` mediumtext DEFAULT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_unicode_ci;
 
 --

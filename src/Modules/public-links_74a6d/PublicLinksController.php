@@ -8,6 +8,7 @@ use XcVm\Core\Util\AdminHelpers;
 use XcVm\Core\Util\LayoutRenderer;
 use XcVm\Core\Util\PublicLinks;
 use XcVm\Public\Controllers\Admin\Ajax\BaseAjaxController;
+use XcVm\Streaming\Routing\DomainRules;
 
 /**
  * `public_links` (the page) and its three actions: `public_links_save`,
@@ -31,6 +32,10 @@ class PublicLinksController extends BaseAjaxController {
 			'settings' => PublicLinks::settings(),
 			'tokens' => PublicLinksAdmin::tokenCounts(),
 			'icons' => PublicLinksAdmin::iconStats($rNames),
+			'rules' => DomainRules::rules(),
+			'categories' => PublicLinksAdmin::categoryList(),
+			'servers' => $rNames,
+			'coverage' => PublicLinksAdmin::coverage(DomainRules::rules(), is_array($rServers) ? $rServers : []),
 		]);
 		LayoutRenderer::renderFooter('admin');
 		echo '</body></html>';
@@ -61,6 +66,35 @@ class PublicLinksController extends BaseAjaxController {
 		$this->guard();
 		set_time_limit(120);
 		$this->ok(PublicLinksAdmin::copyIcons(max(0, (int) RequestManager::get('after', 0))));
+	}
+
+	/** `api?action=public_links_domains` — store the domain rules. */
+	public function domains(): never {
+		$this->guard();
+		$rCountries = json_decode((string) RequestManager::get('countries', '[]'), true);
+		$rCategories = json_decode((string) RequestManager::get('categories', '[]'), true);
+		if (!is_array($rCountries) || !is_array($rCategories)) {
+			$this->fail();
+		}
+		$rResult = PublicLinksAdmin::saveDomainRules(array_values(array_filter($rCountries, 'is_array')), array_values(array_filter($rCategories, 'is_array')));
+		$rResult['ok'] ? $this->ok() : $this->fail(['bad' => $rResult['bad'] ?? []]);
+	}
+
+	/** `api?action=public_links_route` — where a viewer from a country would be sent for a stream. */
+	public function route(): never {
+		$this->guard();
+		global $rServers;
+		$rResult = PublicLinksAdmin::testRoute(strtoupper(trim((string) RequestManager::get('country', ''))), (int) RequestManager::get('stream', 0), is_array($rServers) ? $rServers : []);
+		$rResult === null ? $this->fail(['message' => 'No stream has that id.']) : $this->ok($rResult);
+	}
+
+	/** `api?action=public_links_dns` — whether the rules' hostnames reach their servers. */
+	public function dns(): never {
+		$this->guard();
+		global $rServers;
+		set_time_limit(60);
+		$rServers = is_array($rServers) ? $rServers : [];
+		$this->ok(['hosts' => PublicLinksAdmin::checkDns(PublicLinksAdmin::coverage(DomainRules::rules(), $rServers), $rServers)]);
 	}
 
 	private function guard(): void {

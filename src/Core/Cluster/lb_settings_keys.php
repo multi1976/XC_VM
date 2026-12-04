@@ -68,6 +68,7 @@ return [
 		'disallow_2nd_ip_con',
 		'disallow_2nd_ip_max',
 		'disallow_empty_user_agents',
+		'domain_rules',
 		'download_images',
 		'dropbox_remote',
 		'dts_legacy_ffmpeg',

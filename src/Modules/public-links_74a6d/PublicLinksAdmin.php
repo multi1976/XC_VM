@@ -9,6 +9,7 @@ use XcVm\Core\Events\Stream\StreamsChangedEvent;
 use XcVm\Core\Util\ImageUtils;
 use XcVm\Core\Util\PublicLinks;
 use XcVm\Infrastructure\Database\DatabaseAware;
+use XcVm\Streaming\Routing\DomainRules;
 
 /**
  * What the Public Links page reads and changes: the three settings, the EPG
@@ -151,5 +152,171 @@ final class PublicLinksAdmin {
 			EventDispatcher::dispatch(new StreamsChangedEvent($rCopied));
 		}
 		return ['next' => (int) end($rRows)['id'], 'seen' => count($rRows), 'copied' => count($rCopied), 'kept' => $rKept];
+	}
+
+	/**
+	 * Store the domain rules: [[country, domain], …] and [[category id,
+	 * domain], …]. A row with a malformed country, an unknown category or a
+	 * malformed domain refuses the save, naming the rows; an empty row is
+	 * skipped. One rule per country and per category: the last one stays.
+	 *
+	 * @param list<array{0: mixed, 1: mixed}> $rCountries
+	 * @param list<array{0: mixed, 1: mixed}> $rCategories
+	 * @return array{ok: bool, bad?: list<string>}
+	 */
+	public static function saveDomainRules(array $rCountries, array $rCategories): array {
+		$db = self::db();
+		$db->query('SELECT `id` FROM `streams_categories`');
+		$rKnown = array_flip(array_map('intval', array_column((array) $db->get_rows(), 'id')));
+		$rRules = ['country' => [], 'category' => []];
+		$rBad = [];
+		foreach (array_values($rCountries) as $i => $rRow) {
+			$rCountry = strtoupper(trim((string) ($rRow[0] ?? '')));
+			$rRaw = trim((string) ($rRow[1] ?? ''));
+			if ($rCountry === '' && $rRaw === '') {
+				continue;
+			}
+			$rDomain = DomainRules::normalizeDomain($rRaw);
+			if (preg_match('/^[A-Z]{2}$/', $rCountry) !== 1 || $rDomain === null) {
+				$rBad[] = 'country:' . $i;
+				continue;
+			}
+			$rRules['country'][$rCountry] = $rDomain;
+		}
+		foreach (array_values($rCategories) as $i => $rRow) {
+			$rCategory = (int) ($rRow[0] ?? 0);
+			$rRaw = trim((string) ($rRow[1] ?? ''));
+			if ($rCategory === 0 && $rRaw === '') {
+				continue;
+			}
+			$rDomain = DomainRules::normalizeDomain($rRaw);
+			if (!isset($rKnown[$rCategory]) || $rDomain === null) {
+				$rBad[] = 'category:' . $i;
+				continue;
+			}
+			$rRules['category'][$rCategory] = $rDomain;
+		}
+		if ($rBad !== []) {
+			return ['ok' => false, 'bad' => $rBad];
+		}
+		ksort($rRules['country']);
+		ksort($rRules['category']);
+		$rJSON = ($rRules['country'] === [] && $rRules['category'] === []) ? '' : (string) json_encode($rRules);
+		$rPrevious = SettingsManager::getAll();
+		if (!$db->query('UPDATE `settings` SET `domain_rules` = ?', $rJSON === '' ? null : $rJSON)) {
+			return ['ok' => false];
+		}
+		if (defined('CACHE_TMP_PATH')) {
+			SettingsManager::clearCache();
+		}
+		SettingsManager::set(array_merge($rPrevious, ['domain_rules' => $rJSON === '' ? null : $rJSON]));
+		EventDispatcher::dispatch(new SettingsChangedEvent($rPrevious, array_merge($rPrevious, ['domain_rules' => $rJSON === '' ? null : $rJSON]), (int) ($GLOBALS['rUserInfo']['id'] ?? 0), microtime(true)));
+		return ['ok' => true];
+	}
+
+	/**
+	 * The categories a rule can name, by type then order.
+	 *
+	 * @return list<array{id: int, type: string, name: string}>
+	 */
+	public static function categoryList(): array {
+		$db = self::db();
+		$db->query("SELECT `id`, `category_type`, `category_name` FROM `streams_categories` ORDER BY FIELD(`category_type`, 'live', 'radio', 'movie', 'series'), `cat_order`, `category_name`");
+		return array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'type' => (string) $r['category_type'], 'name' => (string) $r['category_name']], (array) $db->get_rows());
+	}
+
+	/**
+	 * For each domain the rules name, the hostname each streaming server has
+	 * in it (null: none, that server keeps its own address).
+	 *
+	 * @param array<int|string, array<string, mixed>> $rServers
+	 * @return array<string, array<int, string|null>> domain => server id => hostname
+	 */
+	public static function coverage(array $rRules, array $rServers): array {
+		$rOut = [];
+		$rDomains = array_values(array_unique(array_merge(array_values($rRules['country']), array_values($rRules['category']))));
+		sort($rDomains);
+		foreach ($rDomains as $rDomain) {
+			foreach (self::streamingServers($rServers) as $rID => $rServer) {
+				$rOut[$rDomain][$rID] = DomainRules::hostOn($rServer, $rDomain);
+			}
+		}
+		return $rOut;
+	}
+
+	/**
+	 * Where a viewer from $rCountry watching stream $rStreamID would be sent,
+	 * for each server the stream runs on: the hostname a rule gives, or the
+	 * server's own address, and the rule.
+	 *
+	 * @param array<int|string, array<string, mixed>> $rServers
+	 * @return array{stream: string, categories: list<int>, rule: array{domain: string, by: string}|null, servers: list<array{id: int, name: string, host: string|null}>}|null
+	 */
+	public static function testRoute(string $rCountry, int $rStreamID, array $rServers): ?array {
+		$db = self::db();
+		$db->query('SELECT `stream_display_name`, `category_id` FROM `streams` WHERE `id` = ?', $rStreamID);
+		$rStream = $db->get_row();
+		if (!is_array($rStream) || !isset($rStream['stream_display_name'])) {
+			return null;
+		}
+		$db->query('SELECT DISTINCT `server_id` FROM `streams_servers` WHERE `stream_id` = ?', $rStreamID);
+		$rOn = array_map('intval', array_column((array) $db->get_rows(), 'server_id'));
+		$rList = [];
+		foreach (self::streamingServers($rServers) as $rID => $rServer) {
+			if (in_array($rID, $rOn, true)) {
+				$rList[] = ['id' => $rID, 'name' => (string) ($rServer['server_name'] ?? ('#' . $rID)), 'host' => DomainRules::host($rServer, $rCountry, $rStream['category_id'])];
+			}
+		}
+		return [
+			'stream' => (string) $rStream['stream_display_name'],
+			'categories' => DomainRules::categories($rStream['category_id']),
+			'rule' => DomainRules::domainFor($rCountry, $rStream['category_id']),
+			'servers' => $rList,
+		];
+	}
+
+	/**
+	 * Whether each hostname of the coverage resolves to its server's IP.
+	 * $rResolve stands in for gethostbynamel in tests.
+	 *
+	 * @param array<string, array<int, string|null>> $rCoverage coverage()
+	 * @param array<int|string, array<string, mixed>> $rServers
+	 * @param (callable(string): (list<string>|false))|null $rResolve
+	 * @return list<array{host: string, server: string, expected: string, found: list<string>, ok: bool}>
+	 */
+	public static function checkDns(array $rCoverage, array $rServers, ?callable $rResolve = null): array {
+		$rResolve ??= static fn (string $rHost) => @gethostbynamel($rHost);
+		$rOut = [];
+		$rSeen = [];
+		foreach ($rCoverage as $rHosts) {
+			foreach ($rHosts as $rID => $rHost) {
+				if ($rHost === null || isset($rSeen[$rHost . '|' . $rID]) || strpos($rHost, 'wildcard.') === 0) {
+					continue;
+				}
+				$rSeen[$rHost . '|' . $rID] = true;
+				$rExpected = (string) ($rServers[$rID]['server_ip'] ?? '');
+				$rFound = $rResolve($rHost) ?: [];
+				$rOut[] = ['host' => $rHost, 'server' => (string) ($rServers[$rID]['server_name'] ?? ('#' . $rID)), 'expected' => $rExpected, 'found' => array_values($rFound), 'ok' => $rExpected !== '' && in_array($rExpected, $rFound, true)];
+			}
+		}
+		return $rOut;
+	}
+
+	/**
+	 * The servers viewers are sent to: the main server, load balancers and
+	 * proxies that are enabled.
+	 *
+	 * @param array<int|string, array<string, mixed>> $rServers
+	 * @return array<int, array<string, mixed>>
+	 */
+	private static function streamingServers(array $rServers): array {
+		$rOut = [];
+		foreach ($rServers as $rID => $rServer) {
+			if (is_array($rServer) && !empty($rServer['enabled'])) {
+				$rOut[(int) ($rServer['id'] ?? $rID)] = $rServer;
+			}
+		}
+		ksort($rOut);
+		return $rOut;
 	}
 }

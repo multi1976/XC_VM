@@ -20,7 +20,7 @@ class PublicLinksModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.1.0';
+		return '0.2.0';
 	}
 
 	public function registerRoutes(Router $router): void {
@@ -28,6 +28,9 @@ class PublicLinksModule extends BaseModule {
 		$router->api('public_links_save', [PublicLinksController::class, 'save']);
 		$router->api('public_links_rotate', [PublicLinksController::class, 'rotate']);
 		$router->api('public_links_icons', [PublicLinksController::class, 'icons']);
+		$router->api('public_links_domains', [PublicLinksController::class, 'domains']);
+		$router->api('public_links_route', [PublicLinksController::class, 'route']);
+		$router->api('public_links_dns', [PublicLinksController::class, 'dns']);
 	}
 
 	public function registerNavbar(NavbarRegistry $registry): void {
