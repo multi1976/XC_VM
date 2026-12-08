@@ -49,8 +49,14 @@ final class OverviewPage {
 		$h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
 		$rCan = $rCfg['can'];
 		$rActions = '';
+		if (!empty($rCan['manage_streams'])) {
+			$rActions .= '<a class="btn btn-outline-secondary" href="./streams">Manage streams</a>';
+		}
 		if (!empty($rCan['add_stream'])) {
 			$rActions .= '<a class="btn btn-outline-secondary" href="./stream">Add stream</a>';
+		}
+		if (!empty($rCan['manage_lines'])) {
+			$rActions .= '<a class="btn btn-outline-secondary" href="./lines">Manage lines</a>';
 		}
 		if (!empty($rCan['add_line'])) {
 			$rActions .= '<a class="btn btn-outline-secondary" href="./line">Add line</a>';

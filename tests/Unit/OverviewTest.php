@@ -214,6 +214,15 @@ final class OverviewTest extends TestCase {
 		], $rOut);
 	}
 
+	public function testHeaderButtonsFollowPermissionsAndPairManageWithAdd(): void {
+		$rAll = ['manage_streams' => true, 'add_stream' => true, 'manage_lines' => true, 'add_line' => true, 'source_audit' => true, 'restart' => true];
+		preg_match_all('/>(Manage streams|Add stream|Manage lines|Add line|Source audit|Restart down streams)</', OverviewPage::render(['user' => 'a', 'servers' => [], 'can' => $rAll]), $rMatch);
+		$this->assertSame(['Manage streams', 'Add stream', 'Manage lines', 'Add line', 'Source audit', 'Restart down streams'], $rMatch[1]);
+		$rHtml = OverviewPage::render(['user' => 'a', 'servers' => [], 'can' => ['add_line' => true]]);
+		$this->assertStringNotContainsString('Manage lines', $rHtml);
+		$this->assertStringNotContainsString('Manage streams', $rHtml);
+	}
+
 	public function testThePageEscapesTheUserNameInItsConfig(): void {
 		$rHtml = OverviewPage::render(['user' => '</script><b>x', 'servers' => [], 'can' => ['restart' => true]]);
 		$this->assertStringNotContainsString('</script><b>', $rHtml);

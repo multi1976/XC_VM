@@ -3,7 +3,7 @@
     "title": "Overview",
     "hash_id": "446c22e9c3a1287fc595a14662cbd8f1",
     "description": "A one-screen admin dashboard: connections, lines, streams and traffic at a glance, what needs attention (system checks and panel notices), every server's load, lines expiring in the next 30 days, connections by country, the live stream events and the library: most watched channels, movies and series, and TMDb's trending titles marked as in the library or not. Read-only, no tables of its own.",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "requires_core": ">=2.7.4",
     "environment": "main",
     "priority": 0,
