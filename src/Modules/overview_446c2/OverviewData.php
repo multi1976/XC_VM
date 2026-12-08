@@ -39,7 +39,7 @@ final class OverviewData {
 	/** @return array<string, mixed> */
 	public static function collect(int $rNow): array {
 		// The checks probe files, the watchdog and the backups: read at most every 50 s, however many tabs poll.
-		$rSystem = self::part(static fn (): array => (new FileCache(CACHE_TMP_PATH))->remember('overview_checks', 50, static fn (): array => self::system(DashboardController::statusChecks(DashboardController::statusServers()))));
+		$rSystem = self::part(static fn (): array => (new FileCache(CACHE_TMP_PATH))->remember('overview_checks', 50, static fn (): array => self::system(array_merge(DashboardController::statusChecks(DashboardController::statusServers()), self::tmpfsChecks()))));
 		$rLines = self::part(static fn (): array => self::lineSummary(self::lineRow($rNow)));
 		$rStreams = self::part(static fn (): array => self::streamCounts());
 		$rDown = self::part(static fn (): array => self::downStreams(self::DOWN_NAMED));
@@ -84,6 +84,83 @@ final class OverviewData {
 		}
 		usort($rItems, static fn (array $a, array $b): int => ($a['state'] === 'fail' ? 0 : 1) <=> ($b['state'] === 'fail' ? 0 : 1));
 		return ['ok' => $rOk, 'total' => count($rChecks), 'items' => $rItems];
+	}
+
+	/** Above this, deleted stream files held open are worth a warning. */
+	public const HELD_WARN = 256 * 1024 * 1024;
+
+	/** The tmpfs check for this server, or nothing when it cannot be read. @return list<array{state:string,title:string,detail:string}> */
+	private static function tmpfsChecks(): array {
+		if (!defined('STREAMS_PATH') || !is_dir(STREAMS_PATH)) {
+			return [];
+		}
+		try {
+			return [self::tmpfsCheck(self::heldFiles(STREAMS_PATH), (int) (@disk_total_space(STREAMS_PATH) ?: 0))];
+		} catch (\Throwable) {
+			return [];
+		}
+	}
+
+	/**
+	 * Stream files that were deleted while a process still has them open. They stay in the tmpfs, so in RAM,
+	 * until that process closes them, and `du` no longer sees them. Each open file is counted once.
+	 * Only processes this user may look into are seen (the streams run as the panel user).
+	 *
+	 * @return array{bytes:int,files:int,streams:list<int>}
+	 */
+	public static function heldFiles(string $rDir, string $rProc = '/proc'): array {
+		$rDir = rtrim($rDir, '/') . '/';
+		$rSeen = [];
+		$rBytes = 0;
+		$rStreams = [];
+		foreach (glob($rProc . '/[0-9]*/fd/*', GLOB_NOSORT) ?: [] as $rFd) {
+			$rTarget = @readlink($rFd);
+			if ($rTarget === false || !str_starts_with($rTarget, $rDir) || !str_ends_with($rTarget, ' (deleted)')) {
+				continue;
+			}
+			$rStat = @stat($rFd);
+			if ($rStat === false) {
+				continue;
+			}
+			$rKey = $rStat['dev'] . ':' . $rStat['ino'];
+			if (isset($rSeen[$rKey])) {
+				continue;
+			}
+			$rSeen[$rKey] = true;
+			$rBytes += (int) $rStat['size'];
+			if (preg_match('/^(\d+)[._]/', basename(substr($rTarget, 0, -strlen(' (deleted)'))), $rMatch)) {
+				$rStreams[(int) $rMatch[1]] = true;
+			}
+		}
+		$rIds = array_keys($rStreams);
+		sort($rIds);
+		return ['bytes' => $rBytes, 'files' => count($rSeen), 'streams' => $rIds];
+	}
+
+	/**
+	 * Fine below HELD_WARN, a warning above it, a failure past a quarter of the tmpfs.
+	 *
+	 * @param array{bytes:int,files:int,streams:list<int>} $rHeld
+	 * @return array{state:string,title:string,detail:string}
+	 */
+	public static function tmpfsCheck(array $rHeld, int $rTotal): array {
+		$rBytes = $rHeld['bytes'];
+		if ($rBytes < self::HELD_WARN) {
+			return ['state' => 'ok', 'title' => 'Streams tmpfs', 'detail' => 'No deleted files held in RAM'];
+		}
+		$rIds = $rHeld['streams'];
+		$rNamed = implode(', ', array_slice($rIds, 0, 8)) . (count($rIds) > 8 ? ' and ' . (count($rIds) - 8) . ' more' : '');
+		$rShare = $rTotal > 0 ? ' (' . round($rBytes * 100 / $rTotal) . ' % of the tmpfs)' : '';
+		return [
+			'state' => ($rTotal > 0 && $rBytes * 4 >= $rTotal) ? 'fail' : 'warn',
+			'title' => 'Streams tmpfs: ' . self::size($rBytes) . ' held in RAM by deleted files' . $rShare,
+			'detail' => $rHeld['files'] . ' deleted ' . ($rHeld['files'] === 1 ? 'file is' : 'files are') . ' still open'
+				. ($rIds ? ' (streams ' . $rNamed . ')' : '') . '. Restarting those streams frees the memory.',
+		];
+	}
+
+	private static function size(int $rBytes): string {
+		return $rBytes >= 1073741824 ? round($rBytes / 1073741824, 1) . ' GB' : round($rBytes / 1048576) . ' MB';
 	}
 
 	/**

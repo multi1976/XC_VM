@@ -156,6 +156,41 @@ final class OverviewTest extends TestCase {
 		]], $rOut);
 	}
 
+	public function testDeletedStreamFilesHeldOpenAreCountedOnce(): void {
+		$rBase = sys_get_temp_dir() . '/ov-held-' . getmypid();
+		$rStreams = $rBase . '/streams/';
+		@mkdir($rStreams, 0777, true);
+		foreach ([100, 101] as $rPid) {
+			@mkdir($rBase . '/proc/' . $rPid . '/fd', 0777, true);
+		}
+		file_put_contents($rStreams . '12.errors (deleted)', str_repeat('x', 300));
+		file_put_contents($rStreams . '7_.m3u8 (deleted)', str_repeat('x', 50));
+		file_put_contents($rStreams . '9.errors', str_repeat('x', 999));
+		file_put_contents($rBase . '/other (deleted)', str_repeat('x', 999));
+		symlink($rStreams . '12.errors (deleted)', $rBase . '/proc/100/fd/3');
+		symlink($rStreams . '12.errors (deleted)', $rBase . '/proc/101/fd/2');
+		symlink($rStreams . '7_.m3u8 (deleted)', $rBase . '/proc/101/fd/5');
+		symlink($rStreams . '9.errors', $rBase . '/proc/100/fd/4');
+		symlink($rBase . '/other (deleted)', $rBase . '/proc/100/fd/6');
+		try {
+			$this->assertSame(['bytes' => 350, 'files' => 2, 'streams' => [7, 12]], OverviewData::heldFiles($rStreams, $rBase . '/proc'));
+		} finally {
+			exec('rm -rf ' . escapeshellarg($rBase));
+		}
+	}
+
+	public function testTmpfsCheckWarnsPastTheLimitAndFailsPastAQuarter(): void {
+		$this->assertSame('ok', OverviewData::tmpfsCheck(['bytes' => 1000, 'files' => 1, 'streams' => [3]], 8 << 30)['state']);
+		$rWarn = OverviewData::tmpfsCheck(['bytes' => 1 << 30, 'files' => 2, 'streams' => [4, 9]], 8 << 30);
+		$this->assertSame([
+			'state' => 'warn',
+			'title' => 'Streams tmpfs: 1 GB held in RAM by deleted files (13 % of the tmpfs)',
+			'detail' => '2 deleted files are still open (streams 4, 9). Restarting those streams frees the memory.',
+		], $rWarn);
+		$this->assertSame('fail', OverviewData::tmpfsCheck(['bytes' => 2 << 30, 'files' => 1, 'streams' => []], 8 << 30)['state']);
+		$this->assertStringContainsString('and 2 more', OverviewData::tmpfsCheck(['bytes' => 300 << 20, 'files' => 10, 'streams' => range(1, 10)], 0)['detail']);
+	}
+
 	public function testCountriesPastSixAreSummedAsOther(): void {
 		$rOut = OverviewData::topCountries(['AL' => 10, 'IT' => 5, 'DE' => 4, 'GB' => 3, 'GR' => 2, 'CH' => 1, 'US' => 1, 'XX' => 0], ['AL' => 'Albania', 'IT' => 'Italy']);
 		$this->assertSame(26, $rOut['total']);
