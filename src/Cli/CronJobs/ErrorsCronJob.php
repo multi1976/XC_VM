@@ -148,6 +148,35 @@ class ErrorsCronJob implements CommandInterface {
 		return false;
 	}
 
+	/**
+	 * Read a stream's errors file and empty it. While the stream's process
+	 * (its `<id>_.pid`) is alive the file is emptied in place, not removed:
+	 * ffmpeg and golive keep it open as their stderr, and a removed file they
+	 * still write to stays in memory (STREAMS_PATH is a tmpfs) until they
+	 * exit, unseen, growing by what they log (hundreds of MB a stream). With
+	 * no live process it is removed, as before.
+	 */
+	public static function drain(string $rFile, string $rPidFile): string {
+		$rPid = is_file($rPidFile) ? (int) trim((string) @file_get_contents($rPidFile)) : 0;
+		// Alive: a /proc entry that is not a zombie (state Z: exited, not yet reaped).
+		$rStat = $rPid > 0 ? (string) @file_get_contents('/proc/' . $rPid . '/stat') : '';
+		$rAlive = $rStat !== '' && preg_match('/\)\s+([A-Za-z])/', $rStat, $rState) === 1 && $rState[1] !== 'Z';
+		if (!$rAlive) {
+			$rContent = (string) @file_get_contents($rFile);
+			@unlink($rFile);
+			return $rContent;
+		}
+		$rHandle = @fopen($rFile, 'r+');
+		if ($rHandle === false) {
+			return '';
+		}
+		$rContent = (string) stream_get_contents($rHandle);
+		// The writer appends (2>>): its next line starts the emptied file.
+		ftruncate($rHandle, 0);
+		fclose($rHandle);
+		return $rContent;
+	}
+
 	private function loadCron(array $rIgnoreErrors): void {
 		global $db;
 
@@ -161,7 +190,7 @@ class ErrorsCronJob implements CommandInterface {
 						$rStreamID = (int) ($rPathInfo['filename'] ?? 0);
 						$rExtension = $rPathInfo['extension'] ?? '';
 						if ($rExtension == 'errors' && 0 < $rStreamID) {
-							$rErrors = preg_split('/\r\n|\r|\n/', (string) file_get_contents($rFile));
+							$rErrors = preg_split('/\r\n|\r|\n/', self::drain($rFile, $rPath . $rStreamID . '_.pid'));
 							foreach ($rErrors as $rError) {
 								$rError = trim((string) $rError);
 								if (!empty($rError) && !$this->inArray($rIgnoreErrors, $rError)) {
@@ -170,7 +199,6 @@ class ErrorsCronJob implements CommandInterface {
 									}
 								}
 							}
-							unlink($rFile);
 						}
 					}
 				}
