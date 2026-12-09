@@ -4,6 +4,8 @@ namespace XcVm\Module\Golive;
 
 use XcVm\Core\Module\SourceDriverInterface;
 use XcVm\Domain\Stream\PlayoutPrep;
+use XcVm\Domain\Stream\StreamSource;
+use XcVm\Streaming\Health\ProcessChecker;
 
 /**
  * Source driver for golive:// (http) and golives:// (https) sources.
@@ -73,7 +75,8 @@ final class GoliveDriver implements SourceDriverInterface {
 	public function available(int $streamId, string $url): bool {
 		$rPlayout = PlayoutPrep::parseUrl($url);
 		if ($rPlayout !== null) {
-			return is_executable(self::binaryPath()) && self::playoutItems($rPlayout['id']) !== [];
+			// not while the channel is being built: its files are being rewritten
+			return is_executable(self::binaryPath()) && !self::building($rPlayout['id']) && self::playoutItems($rPlayout['id']) !== [];
 		}
 		$rUpstream = self::upstream($url);
 		if ($rUpstream === null || !is_executable(self::binaryPath())) {
@@ -90,14 +93,31 @@ final class GoliveDriver implements SourceDriverInterface {
 		return self::looksLikeTs($rUpstream, $rFetch);
 	}
 
+	/** Whether `console.php created` is building the channel now (its .create pid lives). */
+	public static function building(int $streamId): bool {
+		$rFile = CREATED_PATH . $streamId . '_.create';
+		$rPid = is_file($rFile) ? intval(@file_get_contents($rFile)) : 0;
+		return $rPid > 0 && ProcessChecker::checkPID($rPid, 'XC_VMCreate[' . $streamId . ']');
+	}
+
 	/**
 	 * The items of a playout channel, in order: what `console.php created`
-	 * prepared and listed in <id>_.info, as far as the files exist.
+	 * prepared and listed in <id>_.info, as far as the files exist. The VOD
+	 * cron moves that file into streams_servers.cc_info once the build is
+	 * done, so the row is read when the file is gone.
 	 *
 	 * @return list<array{path:string,title:string}>
 	 */
 	public static function playoutItems(int $streamId): array {
-		$rInfo = json_decode((string) @file_get_contents(CREATED_PATH . $streamId . '_.info'), true);
+		$rRaw = (string) @file_get_contents(CREATED_PATH . $streamId . '_.info');
+		if ($rRaw === '') {
+			try {
+				$rRaw = (string) (StreamSource::serverRow($streamId)['cc_info'] ?? '');
+			} catch (\Throwable) {
+				$rRaw = '';
+			}
+		}
+		$rInfo = json_decode($rRaw, true);
 		$rItems = [];
 		foreach (is_array($rInfo) ? $rInfo : [] as $rItem) {
 			$rPath = (string) ($rItem['path'] ?? '');

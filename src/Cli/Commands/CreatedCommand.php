@@ -83,7 +83,8 @@ class CreatedCommand implements CommandInterface {
 			// would otherwise never finish: the channel waits for <id>_.info forever.
 			// A playout channel always goes on: its cards and list are cheap to check (a
 			// card is only made when what it shows changed).
-			if (!PlayoutPrep::isPlayout($rStreamInfo) && is_file(CREATED_PATH . $rStreamID . '_.list') && is_file(CREATED_PATH . $rStreamID . '_.info')) {
+			// (the VOD cron moves a finished build's .info into cc_info: either counts)
+			if (!PlayoutPrep::isPlayout($rStreamInfo) && is_file(CREATED_PATH . $rStreamID . '_.list') && (is_file(CREATED_PATH . $rStreamID . '_.info') || !empty($rServerInfo['cc_info']))) {
 				echo 'Nothing to build - all sources are already encoded.' . "\n";
 				@unlink(CREATED_PATH . $rStreamID . '_.create');
 				return 0;

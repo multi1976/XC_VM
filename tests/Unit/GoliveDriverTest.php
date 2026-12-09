@@ -3,6 +3,7 @@
 use PHPUnit\Framework\TestCase;
 use XcVm\Core\Module\SourceDriverRegistry;
 use XcVm\Domain\Stream\StreamProcess;
+use XcVm\Domain\Stream\StreamSource;
 use XcVm\Module\Golive\GoliveDriver;
 
 /**
@@ -110,6 +111,21 @@ final class GoliveDriverTest extends TestCase {
 			$this->assertTrue((new GoliveDriver())->available(91, 'playout://91/1800000000'));
 		}
 		$this->assertFalse((new GoliveDriver())->available(92, 'playout://92/1800000000'), 'nothing prepared');
+
+		// the VOD cron moves a finished build's .info into the server row: the row is read then
+		$rRaw = file_get_contents(CREATED_PATH . '91_.info');
+		unlink(CREATED_PATH . '91_.info');
+		StreamSource::useLoader(static fn (string $rKind, int $rId) => $rKind === 'server' && $rId === 91 ? ['cc_info' => $rRaw] : null);
+		try {
+			$this->assertSame([['path' => $rCard, 'title' => ''], ['path' => $rFilm, 'title' => 'Shrek']], GoliveDriver::playoutItems(91));
+		} finally {
+			StreamSource::useLoader(null);
+		}
+
+		// not while a build runs: its files are being rewritten
+		file_put_contents(CREATED_PATH . '91_.create', (string) getmypid());
+		$this->assertFalse(GoliveDriver::building(91), 'a pid that is not the channel\'s builder does not count');
+		unlink(CREATED_PATH . '91_.create');
 	}
 
 	public function testACreatedChannelTakesTheEngineOnlyThroughPlayout(): void {
