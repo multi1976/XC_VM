@@ -27,7 +27,7 @@ final class SourceAuditTest extends TestCase {
 		if ($rDir === null) {
 			self::markTestSkipped('The source-health module is not installed in this tree.');
 		}
-		foreach (['SourceFingerprint', 'LoopGuard', 'SourceSnapshot', 'SourceHealthCalculator', 'SourceHealthRepository', 'SourceProber', 'SourceHealthTab', 'ProviderAccount', 'ProviderImport', 'SourceAudit', 'SourceActions', 'SourceFinder', 'StreamHealth', 'SourceAuditPage', 'AutoRank', 'AutoProbe', 'SourceHealthCron'] as $rClass) {
+		foreach (['SourceFingerprint', 'LoopGuard', 'SourceScores', 'SourceSnapshot', 'SourceHealthCalculator', 'SourceHealthRepository', 'SourceProber', 'SourceHealthTab', 'ProviderAccount', 'ProviderImport', 'SourceAudit', 'SourceActions', 'SourceFinder', 'StreamHealth', 'SourceAuditPage', 'AutoRank', 'AutoProbe', 'SourceHealthCron'] as $rClass) {
 			require_once $rDir . '/' . $rClass . '.php';
 		}
 	}
@@ -232,7 +232,7 @@ final class SourceAuditTest extends TestCase {
 			$this->assertSame(1, SourceHealthRepository::requeueAudit([md5($rC), 'not-a-hash']));
 			$this->assertSame(0, (int) SourceHealthRepository::auditState()[md5($rC)]['checked_at']);
 			SourceHealthRepository::saveAccount(md5('http://q.example:80/v/w/'), 'q.example', ['api' => true, 'auth' => true, 'status' => 'Active', 'max' => 50, 'active' => 8, 'exp' => null], 1900);
-			$this->assertSame(['api' => true, 'auth' => true, 'status' => 'Active', 'max' => 50, 'active' => 8, 'exp' => null, 'checked_at' => 1900, 'host' => 'q.example'], SourceHealthRepository::accounts()[md5('http://q.example:80/v/w/')]);
+			$this->assertSame(['api' => true, 'auth' => true, 'status' => 'Active', 'max' => 50, 'active' => 8, 'exp' => null, 'checked_at' => 1900, 'host' => 'q.example', 'peak' => 8, 'peak_at' => 1900], SourceHealthRepository::accounts()[md5('http://q.example:80/v/w/')]);
 
 			$rHtml = SourceAuditPage::render(['status' => 'problems'], 2000);
 			$this->assertStringContainsString('Dead + down: 2', $rHtml);                    // the dead source in two streams

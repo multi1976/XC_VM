@@ -25,7 +25,7 @@ class SourceHealthModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.9.2';
+		return '0.10.0';
 	}
 
 	public function boot(ServiceContainer $container): void {
@@ -47,6 +47,7 @@ class SourceHealthModule extends BaseModule {
 		$router->api('source_audit_autorank', [SourceHealthController::class, 'autorank']);
 		$router->api('source_audit_alias', [SourceHealthController::class, 'alias']);
 		$router->api('source_audit_snapshot', [SourceHealthController::class, 'snapshot']);
+		$router->api('source_audit_scores', [SourceHealthController::class, 'scores']);
 		$router->get('source_health_snap', [SourceHealthController::class, 'snapshotImage'], ['permission' => static fn (): bool => \XcVm\Core\Auth\Authorization::check('adv', 'streams')]);
 		$router->get('source_audit', [SourceHealthController::class, 'audit'], ['permission' => static fn (): bool => \XcVm\Core\Auth\Authorization::check('adv', 'streams')]);
 	}

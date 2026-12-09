@@ -147,7 +147,7 @@ final class SourceHealthRepository {
 	public static function deleteForStreams(array $rStreamIDs): void {
 		$rIDs = array_values(array_unique(array_filter(array_map('intval', $rStreamIDs), static fn (int $id): bool => $id > 0)));
 		foreach (array_chunk($rIDs, 500) as $rChunk) {
-			foreach (['source_health_profiles', 'source_health_probes', 'source_health_probe_streams', 'source_health_hosts', 'source_health_rank_state', 'source_health_rank_decisions', 'source_health_loops'] as $rTable) {
+			foreach (['source_health_profiles', 'source_health_probes', 'source_health_probe_streams', 'source_health_hosts', 'source_health_rank_state', 'source_health_rank_decisions', 'source_health_loops', 'source_health_scores'] as $rTable) {
 				self::db()->query('DELETE FROM `' . $rTable . '` WHERE `stream_id` IN (' . implode(',', $rChunk) . ')');
 			}
 		}
@@ -307,22 +307,40 @@ final class SourceHealthRepository {
 				'api' => (bool) $rRow['api'], 'auth' => $rRow['auth'] === null ? null : (bool) $rRow['auth'], 'status' => self::raw((string) $rRow['status']),
 				'max' => $rRow['max_conn'] === null ? null : (int) $rRow['max_conn'], 'active' => $rRow['active_cons'] === null ? null : (int) $rRow['active_cons'],
 				'exp' => $rRow['exp_date'] === null ? null : (int) $rRow['exp_date'], 'checked_at' => (int) $rRow['checked_at'], 'host' => self::raw((string) $rRow['host']),
+				'peak' => ($rRow['peak_active'] ?? null) === null ? null : (int) $rRow['peak_active'], 'peak_at' => ($rRow['peak_at'] ?? null) === null ? null : (int) $rRow['peak_at'],
 			];
 		}
 		return $rOut;
 	}
 
 	/** @param array{api:bool, auth:?bool, status:string, max:?int, active:?int, exp:?int} $rInfo */
+	/** How far back an account's peak of active connections is taken. */
+	public const PEAK_WINDOW_SEC = 86400;
+
+	/**
+	 * What a provider said of an account, with the most connections it had
+	 * active in the last day (peak_active, peak_at), from every answer kept
+	 * in that day. Answers come every few minutes for an account in use, so a
+	 * peak between two answers can be missed.
+	 */
 	public static function saveAccount(string $rHash, string $rHost, array $rInfo, int $rNow): void {
+		if ($rInfo['active'] !== null) {
+			self::db()->query('INSERT IGNORE INTO `source_health_account_samples` (`account_hash`, `at`, `active`) VALUES (?, ?, ?)', $rHash, $rNow, (int) $rInfo['active']);
+		}
+		$rPeak = self::db()->fetchOne(
+			'SELECT `active`, `at` FROM `source_health_account_samples` WHERE `account_hash` = ? AND `at` > ? ORDER BY `active` DESC, `at` DESC LIMIT 1',
+			$rHash, $rNow - self::PEAK_WINDOW_SEC
+		) ?: null;
 		self::db()->query(
-			'REPLACE INTO `source_health_accounts` (`account_hash`, `host`, `checked_at`, `api`, `auth`, `status`, `max_conn`, `active_cons`, `exp_date`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+			'REPLACE INTO `source_health_accounts` (`account_hash`, `host`, `checked_at`, `api`, `auth`, `status`, `max_conn`, `active_cons`, `peak_active`, `peak_at`, `exp_date`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
 			$rHash, mb_substr($rHost, 0, 190), $rNow, $rInfo['api'] ? 1 : 0, $rInfo['auth'] === null ? null : ($rInfo['auth'] ? 1 : 0),
-			$rInfo['status'], $rInfo['max'], $rInfo['active'], $rInfo['exp']
+			$rInfo['status'], $rInfo['max'], $rInfo['active'], $rPeak !== null ? (int) $rPeak['active'] : null, $rPeak !== null ? (int) $rPeak['at'] : null, $rInfo['exp']
 		);
 	}
 
 	public static function pruneAccounts(int $rNow): void {
 		self::db()->query('DELETE FROM `source_health_accounts` WHERE `checked_at` < ?', $rNow - self::PROBE_TTL_SEC);
+		self::db()->query('DELETE FROM `source_health_account_samples` WHERE `at` < ?', $rNow - 2 * self::PEAK_WINDOW_SEC);
 	}
 
 	/** Put sources at the front of the audit queue (checked within the next runs, provider caps still apply). @param list<string> $rHashes */

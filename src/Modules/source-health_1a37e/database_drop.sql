@@ -10,3 +10,5 @@ DROP TABLE IF EXISTS `source_health_rank_state`;
 DROP TABLE IF EXISTS `source_health_settings`;
 DROP TABLE IF EXISTS `source_health_loops`;
 DROP TABLE IF EXISTS `source_health_aliases`;
+DROP TABLE IF EXISTS `source_health_scores`;
+DROP TABLE IF EXISTS `source_health_account_samples`;

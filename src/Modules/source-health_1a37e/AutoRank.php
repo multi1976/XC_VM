@@ -84,7 +84,9 @@ final class AutoRank {
 			}
 			$rSources = array_values(array_filter($rStream['sources'], static fn (string $x): bool => $x !== ''));
 			$rRows = self::rows($rStream['id'], $rSources, $rNow - SourceHealthTab::window(), $rNow);
-			$rResult = self::decide($rRows, LoopGuard::mark($rAudit, $rLoops[$rStream['id']] ?? []), $rStates[$rStream['id']] ?? null, $rNow);
+			$rMarked = LoopGuard::mark($rAudit, $rLoops[$rStream['id']] ?? []);
+			$rResult = self::decide($rRows, $rMarked, $rStates[$rStream['id']] ?? null, $rNow);
+			SourceScores::save($rStream['id'], $rRows, $rMarked, $rNow);   // what golive reads
 			self::saveState($rStream['id'], $rResult['state'], $rNow);
 			if ($rResult['decision'] !== null) {
 				$rID = self::record($rStream['id'], $rResult['decision'], $rNow);

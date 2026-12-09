@@ -217,6 +217,20 @@ class SourceHealthController extends BaseAjaxController {
 		exit;
 	}
 
+	/** `api?action=source_audit_scores` — the two thresholds golive's exclusions follow. */
+	public function scores(): never {
+		$this->requireXhr();
+		$this->gateAny([['adv', 'edit_stream']]);
+		$rBelow = (int) RequestManager::get('below', -1);
+		$rAbove = (int) RequestManager::get('above', -1);
+		$rWhy = SourceScores::refuseThresholds($rBelow, $rAbove);
+		if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || $rWhy !== null) {
+			$this->fail(['message' => $rWhy ?? 'POST only']);
+		}
+		SourceScores::setThresholds($rBelow, $rAbove);
+		$this->ok(SourceScores::thresholds());
+	}
+
 	/** `api?action=source_audit_undo` — put a batch of changes back. */
 	public function undo(): never {
 		$this->requireXhr();

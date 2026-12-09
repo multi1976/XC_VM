@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS `source_health_accounts` (
   `status` varchar(20) NOT NULL DEFAULT '',
   `max_conn` int(11) DEFAULT NULL,
   `active_cons` int(11) DEFAULT NULL,
+  `peak_active` int(11) DEFAULT NULL,
+  `peak_at` int(11) DEFAULT NULL,
   `exp_date` int(11) DEFAULT NULL,
   PRIMARY KEY (`account_hash`),
   KEY `host` (`host`)
@@ -180,4 +182,31 @@ CREATE TABLE IF NOT EXISTS `source_health_aliases` (
   `user_id` int(11) DEFAULT NULL,
   PRIMARY KEY (`old_id`),
   KEY `new_id` (`new_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `source_health_scores` (
+  `stream_id` int(11) NOT NULL,
+  `source_hash` char(32) NOT NULL,
+  `position` int(11) NOT NULL DEFAULT 0,
+  `score` smallint(6) DEFAULT NULL,
+  `confidence` varchar(8) NOT NULL DEFAULT 'none',
+  `status` varchar(8) NOT NULL DEFAULT '',
+  `profile` varchar(190) NOT NULL DEFAULT '',
+  `video_codec` varchar(32) NOT NULL DEFAULT '',
+  `width` int(11) NOT NULL DEFAULT 0,
+  `height` int(11) NOT NULL DEFAULT 0,
+  `audio_codec` varchar(32) NOT NULL DEFAULT '',
+  `excluded` tinyint(1) NOT NULL DEFAULT 0,
+  `excluded_why` varchar(120) NOT NULL DEFAULT '',
+  `excluded_since` int(11) NOT NULL DEFAULT 0,
+  `updated_at` int(11) NOT NULL,
+  PRIMARY KEY (`stream_id`, `source_hash`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `source_health_account_samples` (
+  `account_hash` char(32) NOT NULL,
+  `at` int(11) NOT NULL,
+  `active` int(11) NOT NULL,
+  PRIMARY KEY (`account_hash`, `at`),
+  KEY `at` (`at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -240,7 +240,7 @@ final class SourceAuditPage {
 			. ($rCrowded > 0 ? '<div class="alert alert-danger small py-2">' . $rCrowded . ' account(s) have no connection to spare for the streams on them (listed first): providers cut a connection or refuse the next one past their limit, '
 				. 'so streams sharing such an account knock each other off. Give the streams accounts of their own, raise the limit with the provider, or move such backups after sources on other accounts.</div>' : '')
 			. '<div class="table-responsive"><table class="table table-sm"><thead><tr><th><input type="checkbox" id="sa-all"></th><th>Host</th><th>Port</th><th>User</th><th>Provider API</th>'
-			. '<th class="text-center">Connections</th><th class="text-center" title="Live connections this panel holds on the account right now">This panel</th><th>Expires</th><th class="text-center">Sources</th><th class="text-center">Streams</th><th>Stream Provider</th></tr></thead><tbody>';
+			. '<th class="text-center">Connections</th><th class="text-center" title="The most connections the provider reported active on the account in the last 24 hours (answers come every few minutes for an account in use: a peak between two can be missed)">Most in 24 h</th><th class="text-center" title="Live connections this panel holds on the account right now">This panel</th><th>Expires</th><th class="text-center">Sources</th><th class="text-center">Streams</th><th>Stream Provider</th></tr></thead><tbody>';
 		foreach ($rFound as $rHash => $rAcct) {
 			$rApi = $rInfo[$rHash] ?? null;
 			$rDead = ProviderAccount::deadReason($rApi, $rNow);
@@ -250,6 +250,9 @@ final class SourceAuditPage {
 				. '<td><small>' . ($rApi === null ? '<span class="text-muted">not asked yet</span>' : (!$rApi['api'] ? '<span class="text-muted">no answer</span>'
 					: ($rDead !== null ? '<span class="text-danger">' . $h(substr($rDead, 9)) . '</span>' : '<span class="text-success">' . $h($rApi['status'] ?: 'active') . '</span>'))) . '</small></td>'
 				. '<td class="text-center"><small>' . ($rApi !== null && $rApi['api'] && $rApi['max'] !== null ? (int) $rApi['active'] . ' / ' . (int) $rApi['max'] : '–') . '</small></td>'
+				. '<td class="text-center"><small>' . ($rApi !== null && ($rApi['peak'] ?? null) !== null
+					? '<span class="' . ($rApi['max'] !== null && $rApi['peak'] >= $rApi['max'] ? 'text-danger fw-semibold' : '') . '" title="' . $h(date('Y-m-d H:i', (int) $rApi['peak_at'])) . '">' . (int) $rApi['peak'] . ($rApi['max'] !== null ? ' / ' . (int) $rApi['max'] : '') . '</span>'
+					: '–') . '</small></td>'
 				. '<td class="text-center"><small>' . (int) ($rOurs[$rAcct['key']] ?? 0) . '</small>'
 				. ($rCrowd[$rHash] !== null ? '<br><span class="badge bg-label-danger text-wrap" title="' . $h($rCrowd[$rHash]['text']) . '">' . $h(match ($rCrowd[$rHash]['level']) { 'over' => 'over the limit', 'full' => 'full', default => 'full: shared' }) . '</span>' : '') . '</td>'
 				. '<td><small>' . ($rApi !== null && $rApi['exp'] !== null ? $h(date('Y-m-d', $rApi['exp'])) : '–') . '</small></td>'
@@ -442,6 +445,43 @@ JS;
 		return $rHtml . '</tbody></table></div>' . (count($rRows) > self::MAX_ROWS ? '<p class="text-muted small">Showing the first ' . self::MAX_ROWS . ' of ' . count($rRows) . '.</p>' : '');
 	}
 
+	/**
+	 * Source scores for golive: which sources are kept out of an in-process
+	 * failover, the two thresholds, and how the scores fall, to set them on
+	 * real numbers.
+	 */
+	private static function scoresBox(): string {
+		$h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
+		$t = SourceScores::thresholds();
+		$s = SourceScores::summary();
+		$rMax = max(1, ...$s['bands']);
+		$rBars = '';
+		foreach ($s['bands'] as $i => $n) {
+			$rLo = $i * 10;
+			$rCls = $rLo + 10 <= $t['below'] ? 'bg-danger' : ($rLo < $t['above'] ? 'bg-warning' : 'bg-success');
+			$rBars .= '<div class="d-flex align-items-center small" style="height:16px"><span class="text-muted" style="width:52px">' . $rLo . '–' . ($i === 9 ? 100 : $rLo + 9) . '</span>'
+				. '<div class="flex-grow-1 me-2"><div class="' . $rCls . ' rounded" style="height:10px;opacity:.7;width:' . max(0.5, round($n / $rMax * 100, 1)) . '%"></div></div><span style="width:40px" class="text-end">' . $n . '</span></div>';
+		}
+		$rWhy = '';
+		foreach ($s['by_why'] as $w => $n) {
+			$rWhy .= ($rWhy !== '' ? ', ' : '') . $n . ' ' . $h($w);
+		}
+		return '<details class="border rounded p-3 mb-3"' . ($s['sources'] === 0 ? '' : '') . '><summary class="fw-semibold">Scores for golive <span class="text-muted fw-normal small">— '
+			. $s['excluded'] . ' of ' . $s['sources'] . ' sources kept out of an in-process failover, on ' . $s['streams'] . ' streams</span></summary>'
+			. '<p class="small text-muted mt-2">For each source of every stream with two sources or more, auto-rank writes its score, its profile group (video codec, size, audio codec) and whether golive may switch to it '
+			. '(table <code>source_health_scores</code>, read by golive, written here only). A source is kept out when Source Audit finds it down or dead, when it is a loop, or when its score is under the first number; '
+			. 'it comes back only above the second, so a source near the line does not come and go. Nothing is kept out on a stream with two sources, nor when nothing would be left. Kept-out sources are still probed and scored.</p>'
+			. '<div class="row g-3"><div class="col-lg-5"><form class="d-flex flex-wrap gap-2 align-items-center" id="sa-scores-form" onsubmit="return false">'
+			. '<label class="small">Keep out under <input type="number" min="0" max="100" class="form-control form-control-sm d-inline-block" style="width:80px" id="sa-below" value="' . $t['below'] . '"></label>'
+			. '<label class="small">back above <input type="number" min="0" max="100" class="form-control form-control-sm d-inline-block" style="width:80px" id="sa-above" value="' . $t['above'] . '"></label>'
+			. '<button type="button" class="btn btn-sm btn-primary" id="sa-scores-save">Save</button></form>'
+			. '<p class="small text-muted mt-2 mb-0">Kept out now: ' . ($rWhy !== '' ? $rWhy : 'none') . '. ' . $s['unscored'] . ' sources have no score yet (not enough seen). New numbers apply as each stream is evaluated again, within about 30 minutes.</p></div>'
+			. '<div class="col-lg-7"><div class="small fw-semibold mb-1">Scores of the sources, by bands of ten</div>' . $rBars . '</div></div>'
+			. '<script>document.getElementById("sa-scores-save").addEventListener("click",function(){var b=this;b.disabled=true;'
+			. 'jQuery.post("./api?action=source_audit_scores",{below:document.getElementById("sa-below").value,above:document.getElementById("sa-above").value},function(r){if(!r||r.result===false){alert((r&&r.message)||"Refused.");b.disabled=false;return;}location.reload();},"json")'
+			. '.fail(function(){alert("The request failed.");b.disabled=false;});});</script></details>';
+	}
+
 	/** The Old IDs view: deleted stream IDs still asked for, and the ones pointed at a stream. */
 	private static function aliases(int $rNow): string {
 		$h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
@@ -554,6 +594,7 @@ JS;
 			. '<script>document.getElementById("sa-autorank-apply").addEventListener("change",function(e){var c=e.target;c.disabled=true;'
 			. 'jQuery.post("./api?action=source_audit_autorank",{apply:c.checked?"1":"0"},function(r){if(!r||r.result===false){c.checked=!c.checked;alert("Could not change the switch.");c.disabled=false;return;}location.reload();},"json")'
 			. '.fail(function(){c.checked=!c.checked;c.disabled=false;alert("Could not change the switch.");});});</script>';
+		$rHtml .= self::scoresBox();
 		$rHtml .= '<div class="alert alert-secondary small mb-3"><strong>How records are made.</strong> Every stream with two sources or more is evaluated about every '
 			. intdiv(AutoRank::EVAL_EVERY_SEC, 60) . ' minutes with its Source Health scores. A change is recorded when a source further down is clearly better than the first: '
 			. 'it has enough data (medium confidence or better, an hour on air or ' . AutoRank::MIN_PROBES_OK . ' good probes), a score of ' . AutoRank::MIN_SCORE . ' or more, ranks above the first, Source Audit does not find it dead or down, and either the first source is dead or down by Source Audit or the other one ranks '
