@@ -2,6 +2,7 @@
 
 namespace XcVm\Domain\Stream;
 
+use XcVm\Domain\Epg\CreatedChannelEpg;
 use XcVm\Core\Cache\FileCache;
 use XcVm\Core\Cluster\DataPlane;
 use XcVm\Core\Cluster\NodeFlows;
@@ -3222,6 +3223,12 @@ class StreamProcess {
 				// a playout channel's clock: what the monitor resumes from and the EPG is anchored to
 				StreamStateWriter::update(intval($rStreamID), intval(SERVER_ID), ['delay_available_at' => $rDelayStartAt, 'to_analyze' => 0, 'stream_started' => $rPlayoutEpoch ?? time(), 'stream_info' => json_encode($rFFProbeOutputSafe), 'audio_codec' => $rAudioCodec, 'video_codec' => $rVideoCodec, 'resolution' => $rResolution, 'compatible' => $rCompatible, 'stream_status' => 2, 'pid' => $rPID, 'progress_info' => json_encode([]), 'current_source' => $rSource], $db);
 				self::updateStream($rStreamID);
+				// A playout channel's EPG follows its clock (stream_started): anchor it
+				// now, whichever path started the channel (the monitor, the panel's
+				// Start button, an API call); the monitor alone did it before.
+				if ($rPlayoutEpoch !== null) {
+					CreatedChannelEpg::regenerate(intval($rStreamID));
+				}
 				$rPlaylist = (!$rDelayEnabled ? STREAMS_PATH . $rStreamID . '_.m3u8' : DELAY_PATH . $rStreamID . '_.m3u8');
 
 				return ['main_pid' => $rPID, 'stream_source' => $rRealSource, 'delay_enabled' => $rDelayEnabled, 'parent_id' => $rStream['server_info']['parent_id'], 'delay_start_at' => $rDelayStartAt, 'playlist' => $rPlaylist, 'transcode' => $rStream['stream_info']['enable_transcode'], 'offset' => $rOffset, 'start_timeout' => SourceDriverRegistry::startTimeout((string) $rSource)];
