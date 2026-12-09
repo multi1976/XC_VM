@@ -25,10 +25,10 @@ final class PlayoutPrep {
 	/** transcode_profile_id of a playout channel. */
 	public const PROFILE = -2;
 
-	public const BUMPER_SECONDS = 8;
+	public const BUMPER_SECONDS = 10;
 
 	/** Bumped when the card's look changes, so every card is made again. */
-	private const BUMPER_VERSION = 1;
+	private const BUMPER_VERSION = 2;
 
 	/** The source a playout channel runs on: playout://<stream id>/<epoch>, the epoch being when its clock started. */
 	public static function sourceUrl(int $rStreamID, int $rEpoch): string {
@@ -222,21 +222,28 @@ final class PlayoutPrep {
 	}
 
 	/**
-	 * The ffmpeg argv that makes one card. $rPicture is an image file, or '' for
-	 * a dark gradient.
+	 * The ffmpeg argv that makes one card. $rPicture comes from picture(): an
+	 * image, a frame of a film (read by the same ffmpeg, so no image encoder is
+	 * needed), or nothing for a dark gradient.
 	 *
+	 * @param array{0?:string,1?:string,2?:float} $rPicture
 	 * @return list<string>
 	 */
-	public static function bumperArgs(string $rPicture, string $rAssFile, string $rFontDir, string $rOut, int $rLines): array {
+	public static function bumperArgs(array $rPicture, string $rAssFile, string $rFontDir, string $rOut, int $rLines): array {
 		$d = self::BUMPER_SECONDS;
 		// four rising notes over a soft chord, fading out: made here, nothing to license
 		$rChime = '0.22*(exp(-1.6*t)*sin(2*PI*523.25*t)+gte(t,0.22)*exp(-1.6*(t-0.22))*sin(2*PI*659.25*t)'
 			. '+gte(t,0.44)*exp(-1.6*(t-0.44))*sin(2*PI*783.99*t)+gte(t,0.66)*exp(-1.2*(t-0.66))*sin(2*PI*1046.5*t))'
 			. '+0.10*(sin(2*PI*130.81*t)+0.7*sin(2*PI*196*t))*min(1,t/1.5)';
 		$rArgs = [(string) FfmpegPaths::cpu(), '-y', '-nostdin', '-hide_banner', '-loglevel', 'error'];
-		if ($rPicture !== '') {
-			array_push($rArgs, '-loop', '1', '-i', $rPicture);
-			$rBg = '[0:v]scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,gblur=sigma=30,eq=saturation=0.7,setsar=1[bg]';
+		$rBlur = 'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,gblur=sigma=30,eq=saturation=0.7,setsar=1[bg]';
+		if (($rPicture[0] ?? '') === 'image') {
+			array_push($rArgs, '-loop', '1', '-i', $rPicture[1]);
+			$rBg = '[0:v]' . $rBlur;
+		} elseif (($rPicture[0] ?? '') === 'frame') {
+			// one frame of the film, held for the whole card
+			array_push($rArgs, '-ss', sprintf('%.1f', $rPicture[2] ?? 60.0), '-i', $rPicture[1]);
+			$rBg = '[0:v]trim=end_frame=1,loop=loop=-1:size=1:start=0,setpts=N/25/TB,' . $rBlur;
 		} else {
 			array_push($rArgs, '-f', 'lavfi', '-i', 'gradients=s=1280x720:c0=0x0b1d2e:c1=0x16324a:x0=0:y0=0:x1=1280:y1=720:d=' . $d);
 			$rBg = '[0:v]setsar=1[bg]';
@@ -260,31 +267,25 @@ final class PlayoutPrep {
 
 	/**
 	 * A picture for the card before a film: its poster when it has one that can
-	 * be fetched, otherwise a frame from the film itself. '' when neither works.
+	 * be fetched (downloaded to $rOut), otherwise a frame some way into the film
+	 * itself, past the studio logos and before the end credits. [] when neither.
+	 *
+	 * @return array{0?:string,1?:string,2?:float} ['image', file] | ['frame', film, seconds] | []
 	 */
-	public static function picture(string $rPoster, ?string $rFilm, float $rSeconds, string $rOut): string {
+	public static function picture(string $rPoster, ?string $rFilm, float $rSeconds, string $rOut): array {
 		if ($rPoster !== '') {
 			$rUrl = ImageUtils::validateURL($rPoster);
 			if (preg_match('~^https?://~i', $rUrl) && self::download($rUrl, $rOut)) {
-				return $rOut;
+				return ['image', $rOut];
 			}
 			if (str_starts_with($rUrl, '/') && is_file($rUrl) && @copy($rUrl, $rOut)) {
-				return $rOut;
+				return ['image', $rOut];
 			}
 		}
-		if ($rFilm !== null && is_file($rFilm)) {
-			// a frame some way in: past the studio logos, before the end credits
-			$rAt = $rSeconds > 0 ? min(600.0, $rSeconds * 0.1) : 60.0;
-			$rCmd = implode(' ', array_map('escapeshellarg', [
-				(string) FfmpegPaths::cpu(), '-y', '-nostdin', '-hide_banner', '-loglevel', 'error',
-				'-ss', sprintf('%.1f', $rAt), '-i', $rFilm, '-frames:v', '1', '-vf', 'scale=640:-2', $rOut,
-			]));
-			exec('timeout 30 ' . $rCmd . ' 2>/dev/null', $rIgnored, $rCode);
-			if ($rCode === 0 && is_file($rOut) && filesize($rOut) > 0) {
-				return $rOut;
-			}
+		if ($rFilm !== null && $rFilm !== '' && is_file($rFilm)) {
+			return ['frame', $rFilm, $rSeconds > 0 ? min(600.0, $rSeconds * 0.1) : 60.0];
 		}
-		return '';
+		return [];
 	}
 
 	private static function download(string $rUrl, string $rOut): bool {

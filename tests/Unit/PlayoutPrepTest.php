@@ -74,7 +74,7 @@ final class PlayoutPrepTest extends TestCase {
 		$this->assertStringContainsString('LATER', $rAss);
 		$this->assertStringContainsString('+ 4 more on this channel', $rAss);
 		$this->assertStringContainsString('Evil (/pos(0,0)) Title', $rAss);
-		$this->assertSame(1, substr_count($rAss, 'Dialogue: 0,0:00:00.00,0:00:08.00,Next'));
+		$this->assertSame(1, substr_count($rAss, 'Dialogue: 0,0:00:00.00,0:00:10.00,Next'));
 		$this->assertSame(40, mb_strlen(PlayoutPrep::assText(str_repeat('x', 60), 40)), 'cut to 40 with an ellipsis');
 	}
 
@@ -108,7 +108,7 @@ final class PlayoutPrepTest extends TestCase {
 		try {
 			$rSpec = PlayoutPrep::bumperPlan([['title' => 'Shrek', 'year' => '2001', 'seconds' => 5400.0], ['title' => 'Cars', 'year' => '', 'seconds' => 0.0]])[0];
 			file_put_contents($rDir . '/c.ass', PlayoutPrep::bumperAss($rSpec));
-			$rArgs = PlayoutPrep::bumperArgs('', $rDir . '/c.ass', dirname(__DIR__, 2) . '/src/bin', $rDir . '/c.ts', 1);
+			$rArgs = PlayoutPrep::bumperArgs([], $rDir . '/c.ass', dirname(__DIR__, 2) . '/src/bin', $rDir . '/c.ts', 1);
 			exec(implode(' ', array_map('escapeshellarg', $rArgs)) . ' 2>&1', $rOut, $rCode);
 			$this->assertSame(0, $rCode, implode("\n", $rOut));
 			$rProbe = json_decode((string) shell_exec('ffprobe -v error -show_entries stream=codec_name,width,height,sample_rate,channels:format=duration -of json ' . escapeshellarg($rDir . '/c.ts')), true);
@@ -116,7 +116,18 @@ final class PlayoutPrepTest extends TestCase {
 			$this->assertSame(1280, $rProbe['streams'][0]['width']);
 			$this->assertSame('aac', $rProbe['streams'][1]['codec_name']);
 			$this->assertSame('48000', $rProbe['streams'][1]['sample_rate']);
-			$this->assertEqualsWithDelta(8.0, (float) $rProbe['format']['duration'], 0.2);
+			$this->assertEqualsWithDelta(10.0, (float) $rProbe['format']['duration'], 0.2);
+
+			// behind the text: a frame of the film itself, with no image file in between
+			exec('ffmpeg -v error -y -f lavfi -i testsrc=s=640x360:r=25:d=30 -c:v libx264 -preset ultrafast ' . escapeshellarg($rDir . '/film.mp4'));
+			$rPicture = PlayoutPrep::picture('', $rDir . '/film.mp4', 30.0, $rDir . '/unused.jpg');
+			$this->assertSame(['frame', $rDir . '/film.mp4', 3.0], $rPicture);
+			$this->assertFileDoesNotExist($rDir . '/unused.jpg');
+			$rArgs = PlayoutPrep::bumperArgs($rPicture, $rDir . '/c.ass', dirname(__DIR__, 2) . '/src/bin', $rDir . '/f.ts', 1);
+			exec(implode(' ', array_map('escapeshellarg', $rArgs)) . ' 2>&1', $rOut2, $rCode2);
+			$this->assertSame(0, $rCode2, implode("\n", $rOut2));
+			$this->assertEqualsWithDelta(10.0, (float) trim((string) shell_exec('ffprobe -v error -show_entries format=duration -of csv=p=0 ' . escapeshellarg($rDir . '/f.ts'))), 0.2);
+			$this->assertSame([], PlayoutPrep::picture('', $rDir . '/missing.mp4', 30.0, $rDir . '/x.jpg'));
 		} finally {
 			$rProp->setValue(null, $rOld);
 			exec('rm -rf ' . escapeshellarg($rDir));

@@ -79,9 +79,16 @@ class CreatedCommand implements CommandInterface {
 		$rSourcesLeft = array_diff($rStreamInfo['stream_source'], $rServerInfo['cchannel_rsources']);
 
 		if ($rSourcesLeft === [] && $rStreamInfo['stream_source'] === $rServerInfo['cchannel_rsources']) {
-			echo 'Nothing to build - all sources are already encoded.' . "\n";
-			@unlink(CREATED_PATH . $rStreamID . '_.create');
-			return 0;
+			// A build stopped after its items but before the list and the timeline
+			// would otherwise never finish: the channel waits for <id>_.info forever.
+			// A playout channel always goes on: its cards and list are cheap to check (a
+			// card is only made when what it shows changed).
+			if (!PlayoutPrep::isPlayout($rStreamInfo) && is_file(CREATED_PATH . $rStreamID . '_.list') && is_file(CREATED_PATH . $rStreamID . '_.info')) {
+				echo 'Nothing to build - all sources are already encoded.' . "\n";
+				@unlink(CREATED_PATH . $rStreamID . '_.create');
+				return 0;
+			}
+			echo 'All sources are encoded; checking the cards and writing the channel list and timeline.' . "\n";
 		}
 
 		$rTotal = count($rStreamInfo['stream_source']);
@@ -363,9 +370,9 @@ class CreatedCommand implements CommandInterface {
 			$rFile = CREATED_PATH . $rStreamID . '_b_' . $rKey . '.ts';
 			$rKeep[$rFile] = true;
 			if (!is_file($rFile)) {
-				echo 'Making the "Up next" card for ' . $rSpec['next'] . "\n";
 				$rTmp = CREATED_PATH . $rStreamID . '_b_' . $rKey;
 				$rPicture = PlayoutPrep::picture($rInfo[$k]['poster'], $rInfo[$k]['path'], $rInfo[$k]['seconds'], $rTmp . '.jpg');
+				echo 'Making the "Up next" card for ' . $rSpec['next'] . ' (background: ' . ($rPicture[0] ?? 'gradient') . ")\n";
 				file_put_contents($rTmp . '.ass', PlayoutPrep::bumperAss($rSpec));
 				$rArgs = PlayoutPrep::bumperArgs($rPicture, $rTmp . '.ass', dirname(FFMPEG_FONT), $rFile . '.part', count($rSpec['later']));
 				exec('timeout 120 ' . implode(' ', array_map('escapeshellarg', $rArgs)) . ' 2>&1', $rOutput, $rCode);
