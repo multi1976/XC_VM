@@ -3,6 +3,7 @@
 namespace XcVm\Module\Golive;
 
 use XcVm\Core\Module\SourceDriverInterface;
+use XcVm\Domain\Stream\PlayoutPrep;
 
 /**
  * Source driver for golive:// (http) and golives:// (https) sources.
@@ -16,13 +17,18 @@ use XcVm\Core\Module\SourceDriverInterface;
  * moves to the next source, so a plain http backup in the same list still runs
  * on ffmpeg. The fetch options (user agent, proxy, cookie, headers) go to a
  * 0600 file, never into argv where `ps` would show them.
+ *
+ * playout://<stream id>/<epoch> (0.4) is a created channel set to "Playout":
+ * the engine plays the items `console.php created` prepared (CREATED_PATH
+ * <id>_.info, cards included) in a loop, from where the clock started at
+ * <epoch> says the channel is. Core picks this source itself.
  */
 final class GoliveDriver implements SourceDriverInterface {
 	public const BINARY = 'xcvm-golive';
 	private const SCHEMES = ['golive' => 'http', 'golives' => 'https'];
 
 	public function schemes(): array {
-		return array_keys(self::SCHEMES);
+		return [...array_keys(self::SCHEMES), 'playout'];
 	}
 
 	public function binary(): string {
@@ -30,6 +36,10 @@ final class GoliveDriver implements SourceDriverInterface {
 	}
 
 	public function buildArgv(array $ctx): array {
+		$rPlayout = PlayoutPrep::parseUrl((string) $ctx['url']);
+		if ($rPlayout !== null) {
+			return $this->playoutArgv($ctx, $rPlayout);
+		}
 		$rUpstream = self::upstream((string) $ctx['url']);
 		if ($rUpstream === null) {
 			throw new \InvalidArgumentException('not a valid golive:// or golives:// URL');
@@ -61,6 +71,10 @@ final class GoliveDriver implements SourceDriverInterface {
 	 * first packets are read, then the connection is closed.
 	 */
 	public function available(int $streamId, string $url): bool {
+		$rPlayout = PlayoutPrep::parseUrl($url);
+		if ($rPlayout !== null) {
+			return is_executable(self::binaryPath()) && self::playoutItems($rPlayout['id']) !== [];
+		}
 		$rUpstream = self::upstream($url);
 		if ($rUpstream === null || !is_executable(self::binaryPath())) {
 			return false;
@@ -74,6 +88,64 @@ final class GoliveDriver implements SourceDriverInterface {
 		// the stop_failures failed starts.
 		sleep(1);
 		return self::looksLikeTs($rUpstream, $rFetch);
+	}
+
+	/**
+	 * The items of a playout channel, in order: what `console.php created`
+	 * prepared and listed in <id>_.info, as far as the files exist.
+	 *
+	 * @return list<array{path:string,title:string}>
+	 */
+	public static function playoutItems(int $streamId): array {
+		$rInfo = json_decode((string) @file_get_contents(CREATED_PATH . $streamId . '_.info'), true);
+		$rItems = [];
+		foreach (is_array($rInfo) ? $rInfo : [] as $rItem) {
+			$rPath = (string) ($rItem['path'] ?? '');
+			if ($rPath !== '' && is_file($rPath)) {
+				$rItems[] = ['path' => $rPath, 'title' => ($rItem['kind'] ?? '') === 'bumper' ? '' : (string) ($rItem['title'] ?? '')];
+			}
+		}
+		return $rItems;
+	}
+
+	/** @param array{id:int,epoch:int} $playout */
+	private function playoutArgv(array $ctx, array $playout): array {
+		$rItems = self::playoutItems($playout['id']);
+		if ($rItems === []) {
+			throw new \InvalidArgumentException('the playout channel has no prepared items');
+		}
+		$rDir = dirname(self::configPath($playout['id']));
+		if (!is_dir($rDir) && !@mkdir($rDir, 0700, true) && !is_dir($rDir)) {
+			throw new \RuntimeException('cannot create ' . $rDir);
+		}
+		$rPath = $rDir . '/' . $playout['id'] . '.playout.json';
+		$rTmp = $rPath . '.' . getmypid() . '.tmp';
+		$rConfig = [
+			'items' => $rItems,
+			'epoch' => $playout['epoch'],
+			'cache' => $rDir . '/' . $playout['id'] . '.playout-cache.json',
+			'now'   => $rDir . '/' . $playout['id'] . '.now.json',
+		];
+		if (file_put_contents($rTmp, json_encode($rConfig, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) === false) {
+			throw new \RuntimeException('cannot write ' . $rPath);
+		}
+		rename($rTmp, $rPath);
+		$rHls = $ctx['hls'];
+		$argv = [
+			self::binaryPath(),
+			'--playout', $rPath,
+			'--playlist', $rHls['dir'] . $rHls['playlist'],
+			'--segment', $rHls['dir'] . $rHls['segment_pattern'],
+			'--hls-time', (string) $rHls['seg_time'],
+			'--hls-init-time', (string) min(2, (int) $rHls['seg_time']),
+			'--hls-list-size', (string) $rHls['list_size'],
+			'--hls-delete-threshold', (string) $rHls['delete_threshold'],
+			'--progress', (string) $ctx['progress_path'],
+		];
+		if (!empty($ctx['ingest'])) {
+			array_push($argv, '--ingest', (string) $ctx['ingest']);
+		}
+		return $argv;
 	}
 
 	/** The fetch options of the stream's last start (written by buildArgv), so the check asks like the engine does. */

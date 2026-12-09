@@ -18,12 +18,13 @@ final class GoliveDriverTest extends TestCase {
 
 	public static function setUpBeforeClass(): void {
 		// run alone, nothing else has defined the install paths yet
-		foreach (['STREAMS_PATH' => '/xcvm-golive-streams/', 'TMP_PATH' => '/xcvm-golive-tmp/'] as $rConst => $rDir) {
+		foreach (['STREAMS_PATH' => '/xcvm-golive-streams/', 'TMP_PATH' => '/xcvm-golive-tmp/', 'CREATED_PATH' => '/xcvm-golive-created/'] as $rConst => $rDir) {
 			if (!defined($rConst)) {
 				define($rConst, sys_get_temp_dir() . $rDir);
 			}
 		}
 		@mkdir(STREAMS_PATH, 0777, true);
+		@mkdir(CREATED_PATH, 0777, true);
 		// a modules root holding only the real golive module
 		self::$root = sys_get_temp_dir() . '/golive-mods-' . bin2hex(random_bytes(4));
 		mkdir(self::$root);
@@ -80,6 +81,44 @@ final class GoliveDriverTest extends TestCase {
 		$ctx['ingest'] = '/tmp/ingest.sock';
 		$argv = $m->invoke(null, new GoliveDriver(), $ctx);
 		$this->assertSame('/tmp/ingest.sock', $argv[array_search('--ingest', $argv, true) + 1]);
+	}
+
+	public function testPlayoutPlaysTheItemsTheBuildPrepared(): void {
+		SourceDriverRegistry::discover(self::$root);
+		$this->assertInstanceOf(GoliveDriver::class, SourceDriverRegistry::for('playout://91/1800000000'));
+		$rCard = CREATED_PATH . '91_b_x.ts';
+		$rFilm = CREATED_PATH . '91_aa.ts';
+		file_put_contents($rCard, 'x');
+		file_put_contents($rFilm, 'x');
+		file_put_contents(CREATED_PATH . '91_.info', json_encode([
+			['path' => $rCard, 'kind' => 'bumper', 'seconds' => 8, 'start' => 0, 'finish' => 8],
+			['path' => $rFilm, 'kind' => 'film', 'title' => 'Shrek', 'seconds' => 90, 'start' => 8, 'finish' => 98],
+			['path' => CREATED_PATH . '91_gone.ts', 'kind' => 'film', 'title' => 'Gone', 'seconds' => 90, 'start' => 98, 'finish' => 188],
+		]));
+		$rCtx = $this->ctx(91);
+		$rCtx['url'] = 'playout://91/1800000000';
+		$m = new ReflectionMethod(StreamProcess::class, 'driverArgv');
+		$argv = $m->invoke(null, new GoliveDriver(), $rCtx);
+		$this->assertSame(GoliveDriver::binaryPath(), $argv[0]);
+		$rCfgPath = $argv[array_search('--playout', $argv, true) + 1];
+		$this->assertNotContains('--config', $argv);
+		$this->assertContains($rCtx['hls']['dir'] . '91_.m3u8', $argv);
+		$rCfg = json_decode(file_get_contents($rCfgPath), true);
+		$this->assertSame(1800000000, $rCfg['epoch']);
+		$this->assertSame([['path' => $rCard, 'title' => ''], ['path' => $rFilm, 'title' => 'Shrek']], $rCfg['items'], 'a missing file is left out; a card has no title');
+		if (is_executable(GoliveDriver::binaryPath())) {
+			$this->assertTrue((new GoliveDriver())->available(91, 'playout://91/1800000000'));
+		}
+		$this->assertFalse((new GoliveDriver())->available(92, 'playout://92/1800000000'), 'nothing prepared');
+	}
+
+	public function testACreatedChannelTakesTheEngineOnlyThroughPlayout(): void {
+		SourceDriverRegistry::discover(self::$root);
+		$m = new ReflectionMethod(StreamProcess::class, 'sourceDriverFor');
+		$rCreated = ['type_key' => 'created_live', 'transcode_profile_id' => -2];
+		$this->assertInstanceOf(GoliveDriver::class, $m->invoke(null, $rCreated, [], 'playout://5/1800000000'));
+		$this->assertIsString($m->invoke(null, $rCreated, [], 'golive://prov.example/1.ts'), 'any other driver source stays refused on a created channel');
+		$this->assertSame('RTMP (FLV) output is enabled', $m->invoke(null, $rCreated + ['rtmp_output' => 1], [], 'playout://5/1800000000'));
 	}
 
 	public function testEngineBinaryIsShippedAndRuns(): void {

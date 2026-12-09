@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.3.1"
+const version = "0.4.0"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -57,6 +57,7 @@ func main() {
 		keep     = flag.Int("hls-delete-threshold", 3, "extra segments kept on disk")
 		progress = flag.String("progress", "", "progress file (appended)")
 		ingest   = flag.String("ingest", "", "fanout ingest unix socket")
+		playout  = flag.String("playout", "", "playout config (JSON): play prepared TS files as a live channel")
 		showVer  = flag.Bool("version", false, "print the version")
 	)
 	flag.Parse()
@@ -66,6 +67,13 @@ func main() {
 	}
 	if *initTime < 0 {
 		*initTime = min(2, *hlsTime)
+	}
+	if *playout != "" {
+		if err := runPlayout(*playout, *playlist, *segment, *hlsTime, *initTime, *listSize, *keep, *progress, *ingest); err != nil {
+			logf("%v", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if err := runInit(*source, *cfgPath, *playlist, *segment, *hlsTime, *initTime, *listSize, *keep, *progress, *ingest); err != nil {
 		logf("%v", err)

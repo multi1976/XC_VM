@@ -19,7 +19,7 @@ Core keeps a channel on ffmpeg (and logs `source #N skipped: …`) when it uses
 transcoding, a logo, a custom ffmpeg command, a track map, RTMP output, an
 external push or a delay. The stream list shows the producer as **module**.
 
-## What the engine does (0.3.1)
+## What the engine does (live, 0.3.1)
 
 - One HTTP(S) GET of an MPEG-TS source, with the stream's user agent, proxy,
   cookie and headers. The source URL and those options are passed in a 0600
@@ -54,6 +54,29 @@ external push or a delay. The stream list shows the producer as **module**.
 
 Not yet: HLS sources, failover inside the engine, an offline slate, paced
 fanout ingest.
+
+## Created channels: playout (0.4)
+
+A created channel whose Transcoding Profile is **Playout - No Re-encode
+(golive)** plays without ffmpeg and without re-encoding video:
+
+- `console.php created` prepares every film once: video copied, audio copied
+  when it is AAC 48 kHz stereo and otherwise made so, timestamps from 0
+  (`XcVm\Domain\Stream\PlayoutPrep`). With the switch on, it also makes an
+  8 s "Up next" card before each film: the next film's poster (or a frame of
+  it) blurred behind its title, year and length and the three films after it,
+  with a short generated chime.
+- Core starts the channel on `playout://<id>/<epoch>`; this driver hands the
+  engine the prepared list (`<id>_.info`) and the epoch.
+- The engine plays the list in a loop from where the clock says the channel is
+  (`(now - epoch) mod length`), moves every PTS/DTS/PCR onto one continuous
+  timeline (each film starts where the previous one really ended), keeps the
+  continuity counters running and marks `#EXT-X-DISCONTINUITY` before each film,
+  so films of any size and frame rate follow each other.
+- The channel's EPG counts each card as part of the film after it.
+
+Only on MAIN for now (the module is MAIN-only): on a load balancer the same
+prepared films play through ffmpeg's concat.
 
 ## Update an installed module
 
