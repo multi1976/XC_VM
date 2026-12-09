@@ -78,6 +78,10 @@ class ChannelService {
 			}
 		}
 		$rArray['movie_properties'] = ['type' => intval($rData['channel_type'])];
+		if (intval($rData['transcode_profile_id'] ?? 0) === PlayoutPrep::PROFILE) {
+			// playout: the "Up next" card before each film (console.php created makes them)
+			$rArray['movie_properties']['bumpers'] = isset($rData['playout_cards']) ? 1 : 0;
+		}
 
 		if (intval($rData['channel_type']) == 0) {
 			$rPlaylist = SeriesService::generatePlaylist($rData['series_no']);

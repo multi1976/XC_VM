@@ -16,6 +16,7 @@
  */
 
 use XcVm\Core\Http\RequestManager;
+use XcVm\Core\Module\SourceDriverRegistry;
 use XcVm\Core\Util\LayoutRenderer;
 use XcVm\Domain\Bouquet\BouquetService;
 use XcVm\Domain\Server\ServerRepository;
@@ -30,6 +31,10 @@ $rVideoSources  = ($rIsEdit && $rChanType === 1) ? (json_decode((string) $rChann
 $rSrcPath = static fn(string $s): string => (substr($s, 0, 2) === 's:') ? urldecode(explode(':', $s, 3)[2] ?? '') : $s;
 $rRTMPPush = $rIsEdit ? (json_decode((string) $rChannel['external_push'], true) ?: [0 => ['']]) : [0 => ['']];
 $rTitle = $rIsEdit ? $rChannel['stream_display_name'] : 'Create Channel';
+// Playout: offered when a module plays playout:// (golive); a channel already set to it keeps the option.
+$rPlayoutOn = $rIsEdit && (int) $rChannel['transcode_profile_id'] === -2;
+$rPlayoutOffered = $rPlayoutOn || SourceDriverRegistry::for('playout://0/0') !== null;
+$rPlayoutCards = !$rIsEdit || !array_key_exists('bumpers', (array) $rProperties) || !empty($rProperties['bumpers']);
 ?>
 
 <?php if (!isset($_GET['modal'])): ?>
@@ -116,11 +121,23 @@ $rTitle = $rIsEdit ? $rChannel['stream_display_name'] : 'Create Channel';
                         <select name="transcode_profile_id" id="transcode_profile_id" class="form-select">
                             <option value="0" <?= (!$rIsEdit || (int) $rChannel['transcode_profile_id'] === 0) ? 'selected' : ''; ?>><?= $language::get('quick_transcode_copy_codecs'); ?></option>
                             <option value="-1" <?= ($rIsEdit && (int) $rChannel['transcode_profile_id'] === -1) ? 'selected' : ''; ?>><?= $language::get('dont_transcode_symlink_files'); ?></option>
+                            <?php if ($rPlayoutOffered): ?>
+                                <option value="-2" <?= $rPlayoutOn ? 'selected' : ''; ?>><?= $language::get('playout_no_reencode'); ?></option>
+                            <?php endif; ?>
                             <?php foreach ($rTranscodeProfiles as $rProfile): ?>
                                 <option value="<?= (int) $rProfile['profile_id']; ?>" <?= ($rIsEdit && (int) $rChannel['transcode_profile_id'] === (int) $rProfile['profile_id']) ? 'selected' : ''; ?>><?= htmlspecialchars((string) $rProfile['profile_name'], ENT_QUOTES); ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
+                    <?php if ($rPlayoutOffered): ?>
+                        <div class="mb-6 <?= $rPlayoutOn ? '' : 'd-none'; ?>" id="playout_options">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="playout_cards" name="playout_cards" value="1" <?= $rPlayoutCards ? 'checked' : ''; ?>>
+                                <label class="form-check-label" for="playout_cards"><?= $language::get('playout_cards'); ?></label>
+                            </div>
+                            <div class="form-text"><?= $language::get('playout_help'); ?></div>
+                        </div>
+                    <?php endif; ?>
                     <div class="row g-3 mb-6">
                         <div class="col-md-6">
                             <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="rtmp_output" name="rtmp_output" value="1" <?= ($rIsEdit && $rChannel['rtmp_output'] == 1) ? 'checked' : ''; ?>><label class="form-check-label" for="rtmp_output">Output RTMP</label></div>
@@ -393,6 +410,10 @@ LayoutRenderer::renderFooter('admin');
         $('#transcode_profile_id').on('change', function() {
             var v = $(this).val();
             document.getElementById('transcode-warning').classList.toggle('d-none', !(v === '0' || v === '-1'));
+            var po = document.getElementById('playout_options');
+            if (po) {
+                po.classList.toggle('d-none', v !== '-2');
+            }
         }).trigger('change');
 
         // ---- ordered list ops (review / videos) ----

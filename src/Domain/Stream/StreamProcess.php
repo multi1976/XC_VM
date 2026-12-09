@@ -626,7 +626,7 @@ class StreamProcess {
 	 * @param mixed  $rServers Server registry (array keyed by server id).
 	 * @return array{0:int,1:string} [serverId, sourcePath]
 	 */
-	private static function resolveChannelSource(string $rSource, mixed $rServers) {
+	public static function resolveChannelSource(string $rSource, mixed $rServers) {
 		if (strncmp($rSource, 'vod:', 4) === 0) {
 			return [SERVER_ID, (string) self::resolveVodSource($rSource, SERVER_ID)];
 		}
@@ -1479,6 +1479,11 @@ class StreamProcess {
 		$rDriver = SourceDriverRegistry::for($rSource);
 		if ($rDriver === null) {
 			return SourceDriverRegistry::refusal($rSource);
+		}
+		if (($rStreamInfo['type_key'] ?? '') === 'created_live' && PlayoutPrep::parseUrl($rSource) !== null) {
+			// a created channel's own playout source: the engine is made for it;
+			// the other ffmpeg-only settings below still refuse it
+			$rStreamInfo['type_key'] = 'live';
 		}
 		if (intval($rStreamInfo['delay_minutes'] ?? 0) > 0) {
 			return 'a source driver cannot feed a delayed stream';
@@ -2878,10 +2883,27 @@ class StreamProcess {
 				$rFetchOptions = '';
 				$rLoopback = false;
 				$rOffset = 0;
+				$rPlayoutEpoch = null;
 
 				if (!$rStream['server_info']['parent_id']) {
 					if ($rStream['stream_info']['type_key'] == 'created_live') {
 						$rSources = [CREATED_PATH . $rStreamID . '_.list'];
+
+						// Playout (golive): the engine plays the prepared items itself, from
+						// where the channel's clock says it is. Without a driver that takes
+						// it, the same items play through ffmpeg's concat as before.
+						if (PlayoutPrep::isPlayout($rStream['stream_info'])) {
+							$rEpoch = time() - max(0, $rStartPos);
+							$rPlayoutUrl = PlayoutPrep::sourceUrl(intval($rStreamID), $rEpoch);
+							$rPick = self::sourceDriverFor($rStream['stream_info'], array_column($rStream['stream_arguments'], null, 'argument_key'), $rPlayoutUrl);
+							if ($rPick instanceof SourceDriverInterface) {
+								$rSources = [$rPlayoutUrl];
+								$rPlayoutEpoch = $rEpoch;
+								$rStartPos = 0; // the engine finds its place from the epoch
+							} else {
+								echo 'Playout not used (' . ($rPick ?? 'no driver for playout://') . '): the concat list plays' . "\n";
+							}
+						}
 
 						if ($rStartPos > 0) {
 							$rCCOutput = [];
@@ -3197,7 +3219,8 @@ class StreamProcess {
 				list($rCompatible, $rAudioCodec, $rVideoCodec, $rResolution) = self::resolveStreamCodecMeta($rFFProbeOutput, SettingsManager::get('player_allow_hevc'));
 
 				$rFFProbeOutputSafe = is_array($rFFProbeOutput) ? $rFFProbeOutput : [];
-				StreamStateWriter::update(intval($rStreamID), intval(SERVER_ID), ['delay_available_at' => $rDelayStartAt, 'to_analyze' => 0, 'stream_started' => time(), 'stream_info' => json_encode($rFFProbeOutputSafe), 'audio_codec' => $rAudioCodec, 'video_codec' => $rVideoCodec, 'resolution' => $rResolution, 'compatible' => $rCompatible, 'stream_status' => 2, 'pid' => $rPID, 'progress_info' => json_encode([]), 'current_source' => $rSource], $db);
+				// a playout channel's clock: what the monitor resumes from and the EPG is anchored to
+				StreamStateWriter::update(intval($rStreamID), intval(SERVER_ID), ['delay_available_at' => $rDelayStartAt, 'to_analyze' => 0, 'stream_started' => $rPlayoutEpoch ?? time(), 'stream_info' => json_encode($rFFProbeOutputSafe), 'audio_codec' => $rAudioCodec, 'video_codec' => $rVideoCodec, 'resolution' => $rResolution, 'compatible' => $rCompatible, 'stream_status' => 2, 'pid' => $rPID, 'progress_info' => json_encode([]), 'current_source' => $rSource], $db);
 				self::updateStream($rStreamID);
 				$rPlaylist = (!$rDelayEnabled ? STREAMS_PATH . $rStreamID . '_.m3u8' : DELAY_PATH . $rStreamID . '_.m3u8');
 

@@ -5,6 +5,7 @@ namespace XcVm\Cli\Commands;
 use XcVm\Cli\CommandInterface;
 use XcVm\Core\Process\ProcessManager;
 use XcVm\Domain\Epg\CreatedChannelEpg;
+use XcVm\Domain\Stream\PlayoutPrep;
 use XcVm\Domain\Stream\StreamProcess;
 use XcVm\Domain\Stream\StreamSource;
 use XcVm\Domain\Stream\StreamStateWriter;
@@ -97,7 +98,9 @@ class CreatedCommand implements CommandInterface {
 			$rProbes[$rSrc] = $rPath ? FFprobeRunner::probeStream($rPath) : null;
 			$rFingerprints[$rI] = StreamProcess::channelItemFingerprint($rProbes[$rSrc], (string) $rI);
 		}
-		$rHasProfile = !empty($rStreamInfo['transcode_profile_id']) && !empty($rStreamInfo['profile_options']);
+		// Playout (golive): every item is copied; only the audio is made AAC 48 kHz stereo.
+		$rPlayout = PlayoutPrep::isPlayout($rStreamInfo);
+		$rHasProfile = !$rPlayout && !empty($rStreamInfo['transcode_profile_id']) && !empty($rStreamInfo['profile_options']);
 		$rPlan = StreamProcess::channelItemPlan($rFingerprints, $rHasProfile ? ['v' => 'profile', 'a' => 'profile'] : null);
 		// No profile: items off the dominant target are re-encoded TO it (channelTranscodeArgs).
 		$rNormalizeTo = $rHasProfile ? null : StreamProcess::channelItemTarget($rFingerprints);
@@ -117,9 +120,9 @@ class CreatedCommand implements CommandInterface {
 		// to a different target — rebuild every item, or the concat mixes codecs/
 		// resolutions mid-stream. A set profile transcodes every item to it, so it
 		// is keyed by profile id; no profile is keyed by the dominant fingerprint.
-		$rTargetSig = $rHasProfile
+		$rTargetSig = $rPlayout ? 'po:1' : ($rHasProfile
 			? 'p:' . intval($rStreamInfo['transcode_profile_id'])
-			: 't:' . json_encode($rNormalizeTo);
+			: 't:' . json_encode($rNormalizeTo));
 		$rSigFile = CREATED_PATH . intval($rStreamID) . '_.target';
 		$rPrevSig = is_file($rSigFile) ? trim((string) file_get_contents($rSigFile)) : '';
 		// Rebuild every item when the target differs from the recorded one — OR when
@@ -168,7 +171,16 @@ class CreatedCommand implements CommandInterface {
 				$rDuration = floatval($rProbe['of_duration'] ?? 0);
 			}
 
-			$rItemPID = FFmpegCommand::createChannelItem($rStreamID, $rSource, ($rPlanBySource[$rSource] ?? 'transcode') === 'copy', (($rPlanBySource[$rSource] ?? 'transcode') === 'transcode' ? $rNormalizeTo : null));
+			if ($rPlayout) {
+				global $rServers;
+				[, $rInput] = StreamProcess::resolveChannelSource($rSource, $rServers);
+				$rItemBase = CREATED_PATH . intval($rStreamID) . '_' . $rMD5;
+				@unlink($rItemBase . '.pid');
+				shell_exec(PlayoutPrep::itemCommand((string) $rInput, $rItemBase . '.ts', $rItemBase, $rProbes[$rSource] ?? null));
+				$rItemPID = intval(@file_get_contents($rItemBase . '.pid'));
+			} else {
+				$rItemPID = FFmpegCommand::createChannelItem($rStreamID, $rSource, ($rPlanBySource[$rSource] ?? 'transcode') === 'copy', (($rPlanBySource[$rSource] ?? 'transcode') === 'transcode' ? $rNormalizeTo : null));
+			}
 			$db->close_mysql();
 			if ($rItemPID > 0) {
 				$rLastUpdate = 0;
@@ -213,8 +225,13 @@ class CreatedCommand implements CommandInterface {
 
 		StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['progress_info' => ''], $db);
 
+		// Playout: each film's title (for the EPG) and an "Up next" card before it (unless switched off).
+		$rCards = $rPlayout ? $this->buildCards($rStreamID, $rStreamInfo['stream_source'], $rProbes, PlayoutPrep::bumpersOn($rStreamInfo)) : [];
+
 		$rOutputList = '';
 		$rListSources = [];
+		$rListKinds = [];
+		$rListTitles = [];
 		foreach ($rStreamInfo['stream_source'] as $rSource) {
 			[$rServerID, $rSourcePath] = $this->localSource($rSource, true);
 
@@ -226,8 +243,16 @@ class CreatedCommand implements CommandInterface {
 			} else {
 				$rCreatedFile = CREATED_PATH . $rStreamID . '_' . md5($rSource) . '.ts';
 				if (file_exists($rCreatedFile)) {
+					if (($rCards[$rSource]['file'] ?? null) !== null) {
+						$rOutputList .= self::concatLine($rCards[$rSource]['file']);
+						$rListSources[] = null;
+						$rListKinds[] = 'bumper';
+						$rListTitles[] = '';
+					}
 					$rOutputList .= self::concatLine($rCreatedFile);
 					$rListSources[] = $rSource;
+					$rListKinds[] = 'film';
+					$rListTitles[] = $rCards[$rSource]['title'] ?? null;
 				}
 			}
 		}
@@ -254,7 +279,7 @@ class CreatedCommand implements CommandInterface {
 
 			if (file_exists($rFilename)) {
 				$rFileInfo = FFprobeRunner::probeStream($rFilename);
-				$rReturn[] = [
+				$rEntry = [
 					'position' => $rInt,
 					'filename' => basename($rFilename),
 					'source' => $rListSources[$rLine] ?? null,
@@ -264,6 +289,14 @@ class CreatedCommand implements CommandInterface {
 					'start' => $rSeconds,
 					'finish' => $rSeconds + $rFileInfo['of_duration']
 				];
+				if ($rPlayout) {
+					// golive plays the list as is: what is a card, and each film's title for the EPG
+					$rEntry['kind'] = $rListKinds[$rLine] ?? 'film';
+					if (($rListTitles[$rLine] ?? null) !== null) {
+						$rEntry['title'] = $rListTitles[$rLine];
+					}
+				}
+				$rReturn[] = $rEntry;
 
 				$rSeconds += $rFileInfo['of_duration'];
 				$rInt++;
@@ -282,6 +315,80 @@ class CreatedCommand implements CommandInterface {
 		@unlink(CREATED_PATH . $rStreamID . '_.create');
 
 		return 0;
+	}
+
+	/**
+	 * The title of every film of a playout channel and, when $rMake, its "Up
+	 * next" card, made once: source => [file (null: no card), title]. A card
+	 * that cannot be made is left out (the film still plays); cards no longer
+	 * in use are deleted.
+	 *
+	 * @param list<string> $rSources
+	 * @param array<string, mixed> $rProbes source => FFprobeRunner::probeStream()
+	 * @return array<string, array{file:?string,title:string}>
+	 */
+	private function buildCards(int $rStreamID, array $rSources, array $rProbes, bool $rMake): array {
+		$rFilms = $rInfo = [];
+		foreach ($rSources as $rSource) {
+			if (!is_file(CREATED_PATH . $rStreamID . '_' . md5($rSource) . '.ts')) {
+				continue;
+			}
+			[, $rPath] = $this->localSource($rSource);
+			$rSeconds = floatval($rProbes[$rSource]['of_duration'] ?? 0);
+			$rTitle = $rYear = $rPoster = '';
+			if (preg_match('/^vod:(\d+)$/', $rSource, $m) && ($rVod = StreamSource::plainRow((int) $m[1])) !== null) {
+				$rProps = json_decode((string) ($rVod['movie_properties'] ?? ''), true) ?: [];
+				$rTitle = (string) (($rProps['name'] ?? '') !== '' ? $rProps['name'] : $rVod['stream_display_name']);
+				$rYear = (string) ($rVod['year'] ?? '');
+				if ($rYear === '' && preg_match('/^(\d{4})/', (string) ($rProps['release_date'] ?? $rProps['releasedate'] ?? ''), $y)) {
+					$rYear = $y[1];
+				}
+				$rPoster = (string) ($rProps['movie_image'] ?? $rProps['cover_big'] ?? '');
+			}
+			if ($rTitle === '') {
+				$rName = substr($rSource, 0, 2) === 's:' ? explode(':', $rSource, 3)[2] : $rSource;
+				[$rTitle, $rYear] = PlayoutPrep::titleFromName(basename($rName));
+			}
+			$rFilms[] = ['title' => $rTitle, 'year' => $rYear, 'seconds' => $rSeconds];
+			$rInfo[] = ['source' => $rSource, 'path' => $rPath, 'poster' => $rPoster, 'seconds' => $rSeconds];
+		}
+		$rCards = $rKeep = [];
+		foreach (PlayoutPrep::bumperPlan($rFilms) as $k => $rSpec) {
+			$rSource = $rInfo[$k]['source'];
+			$rCards[$rSource] = ['file' => null, 'title' => $rSpec['next']];
+			if (!$rMake) {
+				continue;
+			}
+			$rKey = PlayoutPrep::bumperKey($rSpec, $rInfo[$k]['poster'] !== '' ? $rInfo[$k]['poster'] : 'frame:' . $rSource);
+			$rFile = CREATED_PATH . $rStreamID . '_b_' . $rKey . '.ts';
+			$rKeep[$rFile] = true;
+			if (!is_file($rFile)) {
+				echo 'Making the "Up next" card for ' . $rSpec['next'] . "\n";
+				$rTmp = CREATED_PATH . $rStreamID . '_b_' . $rKey;
+				$rPicture = PlayoutPrep::picture($rInfo[$k]['poster'], $rInfo[$k]['path'], $rInfo[$k]['seconds'], $rTmp . '.jpg');
+				file_put_contents($rTmp . '.ass', PlayoutPrep::bumperAss($rSpec));
+				$rArgs = PlayoutPrep::bumperArgs($rPicture, $rTmp . '.ass', dirname(FFMPEG_FONT), $rFile . '.part', count($rSpec['later']));
+				exec('timeout 120 ' . implode(' ', array_map('escapeshellarg', $rArgs)) . ' 2>&1', $rOutput, $rCode);
+				if ($rCode === 0 && is_file($rFile . '.part') && filesize($rFile . '.part') > 0) {
+					rename($rFile . '.part', $rFile);
+				} else {
+					echo "\t" . 'Card not made (' . trim(implode(' ', array_slice($rOutput ?? [], -2))) . "): the film plays without it\n";
+					@unlink($rFile . '.part');
+				}
+				$rOutput = [];
+				@unlink($rTmp . '.jpg');
+				@unlink($rTmp . '.ass');
+			}
+			if (is_file($rFile)) {
+				$rCards[$rSource]['file'] = $rFile;
+			}
+		}
+		foreach (glob(CREATED_PATH . $rStreamID . '_b_*.ts') ?: [] as $rOld) {
+			if (!isset($rKeep[$rOld])) {
+				@unlink($rOld);
+			}
+		}
+		return $rCards;
 	}
 
 	/**

@@ -25,6 +25,8 @@ class CreatedChannelEpg {
 	 * Project the created channel's playlist timeline forward from its wall-clock
 	 * anchor into EPG programmes, repeating the loop to fill the window. Pure.
 	 * A programme is emitted when its [start,end) overlaps [windowStart,windowEnd).
+	 * A playout "Up next" card (kind bumper) is no programme of its own: the film
+	 * after it starts when its card does.
 	 *
 	 * @param array<int,array{seconds:int,start:int,finish:int}> $rInfo
 	 * @param array<int,array{title:string,desc:string}> $rItemMeta
@@ -45,11 +47,17 @@ class CreatedChannelEpg {
 			if ($rBase >= $rWindowEnd) {
 				break;
 			}
+			$rCard = null;
 			foreach ($rInfo as $rI => $rItem) {
 				if ((int) $rItem['seconds'] <= 0) {
 					continue;
 				}
-				$rStart = $rBase + (int) $rItem['start'];
+				if (($rItem['kind'] ?? '') === 'bumper') {
+					$rCard ??= (int) $rItem['start'];
+					continue;
+				}
+				$rStart = $rBase + ($rCard ?? (int) $rItem['start']);
+				$rCard = null;
 				$rEnd = $rBase + (int) $rItem['finish'];
 				if ($rEnd <= $rWindowStart || $rStart >= $rWindowEnd) {
 					continue;
@@ -112,7 +120,7 @@ class CreatedChannelEpg {
 			$rMeta = [];
 			foreach (array_values($rInfo) as $rPos => $rItem) {
 				$rEntry = (string) ($rItem['source'] ?? '');
-				$rMeta[$rPos] = ['title' => (string) ($rItem['filename'] ?? ''), 'desc' => ''];
+				$rMeta[$rPos] = ['title' => (string) (($rItem['title'] ?? '') !== '' ? $rItem['title'] : ($rItem['filename'] ?? '')), 'desc' => ''];
 				if (preg_match('/^vod:(\d+)$/', $rEntry, $m)) {
 					$db->query('SELECT `stream_display_name`, `movie_properties` FROM `streams` WHERE `id` = ?;', (int) $m[1]);
 					if ($rVod = $db->get_row()) {
