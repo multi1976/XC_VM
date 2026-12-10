@@ -7,6 +7,7 @@ use XcVm\Core\Cluster\SignalDispatcher;
 use XcVm\Core\Logging\RefusalLog;
 use XcVm\Core\Util\Encryption;
 use XcVm\Core\Util\TimeUtils;
+use XcVm\Domain\Device\MagPortalLog;
 
 /**
  * PortalHandler — portal handler
@@ -2003,6 +2004,7 @@ class PortalHandler {
 			// same form. Its number is derived from the MAC as sent, so the token is as
 			// long each time and as long as a device's, and starts with 0, so it is no
 			// device's number.
+			MagPortalLog::record("unknown_mac", null, $rMAC, is_string($rIP) ? $rIP : null, ["user_agent" => $_SERVER["HTTP_USER_AGENT"] ?? ""]);
 			BruteforceGuard::checkBruteforce($rIP, hash("sha256", $rMAC));
 			BruteforceGuard::checkFlood();
 			RefusalLog::record("INVALID_CREDENTIALS", $rIP);

@@ -6,6 +6,7 @@ use XcVm\Core\Util\Encryption;
 use XcVm\Core\Util\ImageUtils;
 use XcVm\Core\Util\TimeUtils;
 use XcVm\Domain\Device\DeviceUserAgentPolicy;
+use XcVm\Domain\Device\MagPortalLog;
 use XcVm\Domain\Stream\CategoryService;
 use XcVm\Domain\Stream\StreamSorter;
 use XcVm\Domain\User\UserRepository;
@@ -151,7 +152,7 @@ if (!$rSettings["disable_ministra"]) {
 				exit();
 			}
 			// A cached device may predate another box's first binding or an administrator's reset.
-			if (!$db->query("SELECT `sn`, `device_id`, `device_id2`, `hw_version`, `lock_device`, `lock_user_agent`, `allowed_user_agents` FROM `mag_devices` WHERE `mag_id` = ? LIMIT 1", $rDevice["mag_id"])) {
+			if (!$db->query("SELECT `sn`, `device_id`, `device_id2`, `hw_version`, `lock_device`, `lock_user_agent`, `allowed_user_agents`, `stb_type`, `ver` FROM `mag_devices` WHERE `mag_id` = ? LIMIT 1", $rDevice["mag_id"])) {
 				http_response_code(503);
 				exit();
 			}
@@ -169,12 +170,15 @@ if (!$rSettings["disable_ministra"]) {
 			$rDeviceID2 = !empty($rRequest["device_id2"]) ? $rRequest["device_id2"] : null;
 			$rHWVersion = !empty($rRequest["hw_version"]) ? $rRequest["hw_version"] : null;
 			$rVerified = true;
+			// Why a box is refused, for the MAG portal log: the first check it failed.
+			$rRefusal = null;
 
 			if (empty($rSettings["allowed_stb_types"])
 				|| in_array(strtolower($rSTBType), $rSettings["allowed_stb_types"])
 			) {
 			} else {
 				$rVerified = false;
+				$rRefusal = ["refused_type", "stb_type not allowed"];
 			}
 
 			if (empty($rSettings["stalker_lock_images"])
@@ -182,6 +186,7 @@ if (!$rSettings["disable_ministra"]) {
 			) {
 			} else {
 				$rVerified = false;
+				$rRefusal ??= ["refused_type", "firmware not allowed"];
 			}
 
 			if ($rDebug) {
@@ -191,10 +196,14 @@ if (!$rSettings["disable_ministra"]) {
 			// Debug mode must never authorize a missing/replaced serial or a changed locked identity.
 			$rBindingMatches = is_string($rSerialNumber) && trim($rSerialNumber) !== ""
 				&& ((string) ($rBinding["sn"] ?? "") === "" || $rBinding["sn"] === $rSerialNumber);
+			if (!$rBindingMatches) {
+				$rRefusal ??= ["refused_sn", is_string($rSerialNumber) && trim($rSerialNumber) !== "" ? "serial is not the bound one" : "no serial"];
+			}
 			if (!empty($rBinding["lock_device"])) {
 				foreach (["device_id" => $rDeviceID, "device_id2" => $rDeviceID2, "hw_version" => $rHWVersion] as $rField => $rValue) {
 					if ((string) ($rBinding[$rField] ?? "") !== "" && $rBinding[$rField] !== $rValue) {
 						$rBindingMatches = false;
+						$rRefusal ??= ["refused_lock", $rField . " changed"];
 					}
 				}
 			}
@@ -216,7 +225,11 @@ if (!$rSettings["disable_ministra"]) {
 					exit();
 				}
 				$rVerified = DeviceUserAgentPolicy::allows($rBinding, $rObservedAgent);
+				if (!$rVerified) {
+					$rRefusal ??= ["refused_ua", "user agent not allowed"];
+				}
 			}
+			$rBox = ["sn" => $rSerialNumber, "stb_type" => $rSTBType, "ver" => $rVersion, "user_agent" => DeviceUserAgentPolicy::observed()];
 
 			// The device's own token, or a handshake's that is not the device's yet.
 			$rOwnToken = ($rDevice["token"] ?? null) === $rVerify["token"];
@@ -238,6 +251,20 @@ if (!$rSettings["disable_ministra"]) {
 				$rDevice["get_profile_vars"]["stb_type"] = $rSTBType;
 				$rDevice["get_profile_vars"]["hw_version"] = $rHWVersion;
 				$rDevice["authenticated"] = true;
+				// The MAG portal log: a box from a network the device has not used lately,
+				// the device's first serial, a box that changed model or firmware.
+				// The networks are read and written apart from the device's own row: a panel
+				// whose migration 903 has not run yet serves its boxes as before.
+				$rNet = MagPortalLog::network((string) $rIP);
+				$rNets = null;
+				try {
+					if ($rNet !== null && $db->query("SELECT `seen_nets` FROM `mag_devices` WHERE `mag_id` = ? LIMIT 1", $rDevice["mag_id"])) {
+						$rNets = $db->get_row()["seen_nets"] ?? null;
+					}
+				} catch (\Throwable) {
+					$rNets = null;
+				}
+				$rNewNet = is_string($rNets) && !MagPortalLog::seen($rNets, $rNet);
 				if (!$db->query(
 					"UPDATE `mag_devices` SET `ip` = ?, `stb_type` = ?, `sn` = CASE WHEN `sn` IS NULL OR `sn` = '' THEN ? ELSE `sn` END, `ver` = ?, `image_version` = ?, `device_id` = ?, `device_id2` = ?, `hw_version` = ? WHERE `mag_id` = ?;",
 					$rIP,
@@ -254,8 +281,26 @@ if (!$rSettings["disable_ministra"]) {
 					http_response_code(503);
 					exit();
 				}
+				$rMagID = intval($rDevice["mag_id"]);
+				if ($rNewNet) {
+					try {
+						$db->query("UPDATE `mag_devices` SET `seen_nets` = ? WHERE `mag_id` = ?", MagPortalLog::remember($rNets, $rNet), $rMagID);
+					} catch (\Throwable) {
+						// The box is served as before.
+					}
+				}
+				if ((string) ($rBinding["sn"] ?? "") === "") {
+					MagPortalLog::record("bind_sn", $rMagID, null, $rIP, $rBox);
+				} elseif ($rNewNet) {
+					MagPortalLog::record("login_ok", $rMagID, null, $rIP, $rBox);
+				}
+				$rChanges = MagPortalLog::changes($rBinding, ["stb_type" => $rSTBType, "ver" => $rVersion, "hw_version" => $rHWVersion]);
+				if ($rChanges !== "") {
+					MagPortalLog::record("changed", $rMagID, null, $rIP, $rBox, $rChanges);
+				}
 				updatecache();
 			} else {
+				MagPortalLog::record($rRefusal[0] ?? "refused_sn", intval($rDevice["mag_id"]), null, $rIP, $rBox, $rRefusal[1] ?? "");
 				// Entries are named by device number, as updateCache() writes them. The
 				// entry goes with the box that held the device's token: a box refused with
 				// a handshake's token ends no session but its own.

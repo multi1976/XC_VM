@@ -175,7 +175,12 @@ class MagService {
 						if (count($rPrepare['data']) > 0) {
 							$rPrepare['data'][] = $rDevice;
 							$rQuery = 'UPDATE `mag_devices` SET ' . $rPrepare['update'] . ' WHERE `mag_id` = ?;';
-							$db->query($rQuery, ...$rPrepare['data']);
+							if ($db->query($rQuery, ...$rPrepare['data'])) {
+								self::logChanges((int) $rDevice, $rDeviceInfo, $rArray, ' (mass edit)');
+								if (isset($rData['reset_device_lock'])) {
+									MagPortalLog::recordAdmin((int) $rDevice, 'binding reset (mass edit)');
+								}
+							}
 						}
 					}
 
@@ -224,7 +229,8 @@ class MagService {
 					// The edit starts from the device and its line as stored: the row
 					// cleaner's escaping would be written back into every field not sent.
 					$db->query('SELECT * FROM `mag_devices` WHERE `mag_id` = ?;', intval($rData['edit']));
-					$rArray = AdminHelpers::overwriteData($db->get_raw_row() ?? [], $rData);
+					$rStored = $db->get_raw_row() ?? [];
+					$rArray = AdminHelpers::overwriteData($rStored, $rData);
 					$db->query('SELECT * FROM `lines` WHERE `id` = ?;', intval($rArray['user_id']));
 					$rUser = $db->get_raw_row();
 
@@ -392,6 +398,9 @@ class MagService {
 
 						if ($db->query($rQuery, ...$rPrepare['data'])) {
 							$rInsertID = $db->last_insert_id();
+							if (isset($rData['edit'])) {
+								self::logChanges((int) $rData['edit'], $rStored ?? [], $rArray, '');
+							}
 
 							if ($rDevice['user']['pair_id'] > 0) {
 								self::syncLineDevices($rDevice['user']['pair_id'], $rInsertID);
@@ -565,6 +574,27 @@ class MagService {
 		return true;
 	}
 
+	/**
+	 * Record in the MAG portal log what an edit changed of a device's identity:
+	 * its MAC, its device lock or its user-agent lock.
+	 *
+	 * @param array<string, mixed> $rBefore The device as stored before the edit.
+	 * @param array<string, mixed> $rAfter  The fields the edit wrote.
+	 */
+	private static function logChanges(int $rMagID, array $rBefore, array $rAfter, string $rHow): void {
+		if ($rMagID <= 0 || !$rBefore) {
+			return;
+		}
+		if (isset($rAfter['mac']) && strcasecmp((string) ($rBefore['mac'] ?? ''), (string) $rAfter['mac']) !== 0) {
+			MagPortalLog::recordAdmin($rMagID, 'mac changed' . $rHow);
+		}
+		foreach (['lock_device' => 'device lock', 'lock_user_agent' => 'user agent lock'] as $rField => $rName) {
+			if (isset($rAfter[$rField]) && (int) ($rBefore[$rField] ?? 0) !== (int) $rAfter[$rField]) {
+				MagPortalLog::recordAdmin($rMagID, $rName . ((int) $rAfter[$rField] ? ' on' : ' off') . $rHow);
+			}
+		}
+	}
+
 	/** Resellers may reset only devices on lines they are authorized to manage. */
 	public static function resetSTBForReseller(int $rID): bool {
 		if (empty($GLOBALS['rPermissions']['create_mag'])) {
@@ -593,6 +623,7 @@ class MagService {
 			if (!$db->query("UPDATE `mag_devices` SET `ip` = '', `ver` = '', `image_version` = '', `stb_type` = '', `sn` = '', `device_id` = '', `device_id2` = '', `hw_version` = '', `token` = '', `last_user_agent` = '' WHERE `mag_id` = ?;", $rID)) {
 				return false;
 			}
+			MagPortalLog::recordAdmin((int) $rID, 'binding reset');
 			if (defined('MINISTRA_TMP_PATH')) {
 				$rCache = MINISTRA_TMP_PATH . 'ministra_' . intval($rID);
 				if (is_file($rCache) && !unlink($rCache)) {

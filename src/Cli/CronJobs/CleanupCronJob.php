@@ -13,6 +13,7 @@ use XcVm\Core\Cluster\StreamRuntime;
 use XcVm\Core\Config\SettingsManager;
 use XcVm\Core\Diagnostics\DiagnosticsService;
 use XcVm\Core\Process\ProcessRunner;
+use XcVm\Domain\Device\MagPortalLog;
 use XcVm\Domain\Server\InstallCredentials;
 use XcVm\Domain\Stream\ContentSink;
 use XcVm\Domain\Stream\NodeStreams;
@@ -286,6 +287,8 @@ class CleanupCronJob implements CommandInterface {
 			$rDays = ClusterSettings::int($rSetting, SettingsManager::getAll()[$rSetting] ?? null);
 			self::prune($db, $rTable, time() - $rDays * 86400, $rUntil);
 		}
+		// The MAG portal log (MagPortalLog): 30 days, a year for bindings and resets.
+		MagPortalLog::prune($db, time(), microtime(true) + self::PRUNE_SEC);
 		// The indexes that prune, the server graphs and the log pages read by,
 		// built online and apart: on a year of rows an ALTER runs for minutes.
 		if (class_exists(ClusterMaintainStatsCommand::class) && ClusterMaintainStatsCommand::pending($db) !== []) {

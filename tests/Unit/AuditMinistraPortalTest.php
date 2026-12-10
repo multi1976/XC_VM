@@ -167,6 +167,10 @@ PHP;
 	protected function setUp(): void {
 		$this->rDb = new TestDb();
 		$this->rDb->exec(InstallSchema::table('mag_devices'));
+		// The MAG portal log and the networks a device remembers (MagPortalLog).
+		foreach (array_filter(array_map('trim', explode(";\n", InstallSchema::migration('903_add_mag_portal_log')))) as $rStatement) {
+			$this->rDb->exec($rStatement);
+		}
 		$this->rDb->query('INSERT INTO `mag_devices` (`mag_id`, `user_id`, `mac`) VALUES (7, 900, ?)', self::MAC);
 
 		$this->rDir = dirname(__DIR__) . '/.tmp/ministra_portal_' . getmypid() . '_' . $this->rDb->schema();
@@ -209,8 +213,8 @@ PHP;
 	 * @param array<string, mixed> $rRequest
 	 * @return array{body: string, authenticated: ?bool, guard: list<array{0: string, 1: list<mixed>}>, queries: int}
 	 */
-	private function portal(string $rType, string $rAction, ?string $rToken = null, array $rRequest = [], string $rMAC = self::MAC, array $rCategories = [], array $rBouquets = []): array {
-		$rIn = ['dir' => $this->rDir, 'schema' => $this->rDb->schema(), 'pass' => self::PASS, 'ip' => self::IP, 'type' => $rType, 'action' => $rAction, 'mac' => $rMAC, 'token' => $rToken, 'request' => $rRequest, 'categories' => $rCategories, 'bouquets' => $rBouquets];
+	private function portal(string $rType, string $rAction, ?string $rToken = null, array $rRequest = [], string $rMAC = self::MAC, array $rCategories = [], array $rBouquets = [], string $rIP = self::IP): array {
+		$rIn = ['dir' => $this->rDir, 'schema' => $this->rDb->schema(), 'pass' => self::PASS, 'ip' => $rIP, 'type' => $rType, 'action' => $rAction, 'mac' => $rMAC, 'token' => $rToken, 'request' => $rRequest, 'categories' => $rCategories, 'bouquets' => $rBouquets];
 		$rProc = proc_open([PHP_BINARY, '-d', 'display_errors=stderr', $this->rDir . '/portal.php', json_encode($rIn)], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $rPipes);
 		$rOut = stream_get_contents($rPipes[1]);
 		$rErr = stream_get_contents($rPipes[2]);
@@ -355,6 +359,73 @@ PHP;
 
 		$this->assertSame(1, json_decode($rReply['body'], true)['js']['status']);
 		$this->assertSame([['bruteforce', [self::IP, hash('sha256', self::UNKNOWN_MAC), null, false, null, null]], ['flood', []]], $rReply['guard']);
+	}
+
+	/** @return list<array<string, mixed>> The MAG portal log, oldest first. */
+	private function securityLog(): array {
+		return $this->rDb->pdo->query('SELECT `event`, `mag_id`, `mac_hash`, `ip`, `sn_tail`, `stb_type`, `firmware`, `detail` FROM `mag_portal_log` ORDER BY `id`')->fetchAll(PDO::FETCH_ASSOC);
+	}
+
+	public function testTheFirstBoxOfADeviceIsLoggedAsItsBindingAndItsOwnNetworkIsNot(): void {
+		$rToken = $this->handshake();
+		$this->portal('stb', 'get_profile', $rToken, self::BOX);
+		$this->portal('stb', 'get_profile', $rToken, self::BOX);
+
+		$rLog = $this->securityLog();
+		$this->assertSame(['bind_sn'], array_column($rLog, 'event'), 'a box from its own network wrote a row');
+		$this->assertSame(['7', self::IP, 'SN7', 'MAG250', 'ImageVersion: 218'], [(string) $rLog[0]['mag_id'], $rLog[0]['ip'], $rLog[0]['sn_tail'], $rLog[0]['stb_type'], $rLog[0]['firmware']]);
+		$this->assertSame('203.0.113.0/24', $this->rDb->pdo->query('SELECT `seen_nets` FROM `mag_devices`')->fetchColumn());
+	}
+
+	public function testABoxFromANewNetworkIsLogged(): void {
+		$rToken = $this->handshake();
+		$this->portal('stb', 'get_profile', $rToken, self::BOX);
+		$this->portal('stb', 'get_profile', $rToken, self::BOX, self::MAC, [], [], '198.51.100.20');
+
+		$this->assertSame(['bind_sn', 'login_ok'], array_column($this->securityLog(), 'event'));
+		$this->assertSame('198.51.100.0/24,203.0.113.0/24', $this->rDb->pdo->query('SELECT `seen_nets` FROM `mag_devices`')->fetchColumn());
+	}
+
+	public function testABoxThatChangedItsFirmwareIsLogged(): void {
+		$rToken = $this->handshake();
+		$this->portal('stb', 'get_profile', $rToken, self::BOX);
+		$this->portal('stb', 'get_profile', $rToken, ['ver' => 'ImageVersion: 220'] + self::BOX);
+
+		$rLog = $this->securityLog();
+		$this->assertSame(['bind_sn', 'changed'], array_column($rLog, 'event'));
+		$this->assertSame('ver: ImageVersion: 218 -> ImageVersion: 220', $rLog[1]['detail']);
+	}
+
+	public function testABoxWithAnotherSerialIsLoggedAsRefused(): void {
+		$this->rDb->query('UPDATE `mag_devices` SET `sn` = ? WHERE `mag_id` = 7', 'SN7');
+		$this->portal('stb', 'get_profile', $this->handshake(), ['sn' => 'CLONE0099'] + self::BOX, self::MAC, [], [], '198.51.100.20');
+
+		$rLog = $this->securityLog();
+		$this->assertSame(['refused_sn'], array_column($rLog, 'event'));
+		$this->assertSame(['7', '198.51.100.20', '0099', 'serial is not the bound one'], [(string) $rLog[0]['mag_id'], $rLog[0]['ip'], $rLog[0]['sn_tail'], $rLog[0]['detail']]);
+	}
+
+	public function testABoxThatFailsTheDeviceLockIsLoggedWithTheField(): void {
+		$this->rDb->query('UPDATE `mag_devices` SET `lock_device` = 1, `sn` = ?, `device_id` = ? WHERE `mag_id` = 7', 'SN7', 'ANOTHER-BOX');
+		$this->portal('stb', 'get_profile', $this->handshake(), self::BOX);
+
+		$rLog = $this->securityLog();
+		$this->assertSame(['refused_lock'], array_column($rLog, 'event'));
+		$this->assertSame('device_id changed', $rLog[0]['detail']);
+	}
+
+	public function testAnUnknownMacIsLoggedAsADigest(): void {
+		$this->portal('stb', 'handshake', null, [], self::UNKNOWN_MAC);
+
+		$rLog = $this->securityLog();
+		$this->assertSame(['unknown_mac'], array_column($rLog, 'event'));
+		$this->assertNull($rLog[0]['mag_id']);
+		$GLOBALS['rSettings'] = ['live_streaming_pass' => self::PASS];
+		try {
+			$this->assertSame(XcVm\Domain\Device\MagPortalLog::macHash(self::UNKNOWN_MAC), $rLog[0]['mac_hash']);
+		} finally {
+			unset($GLOBALS['rSettings']);
+		}
 	}
 
 	public function testTheNextPartIsTheProgrammeAfterTheOneOnScreen(): void {
