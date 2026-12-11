@@ -1,0 +1,14 @@
+{
+    "name": "mag-security",
+    "title": "MAG Security",
+    "hash_id": "212bd6c53ee2a25f12d75f1177905341",
+    "description": "What happens at the MAG portal: MACs tried by other boxes while the customer's box is in use, addresses that scan MACs, devices left open (no device lock, never used) and every device's history (networks, serials, firmware, resets). Reads the core's MAG portal log (migration 903). Read-only, admin only, no tables of its own.",
+    "version": "0.1.0",
+    "requires_core": "",
+    "environment": "main",
+    "priority": 0,
+    "dependencies": [],
+    "optional_dependencies": [],
+    "has_navbar": true,
+    "has_settings": false
+}
