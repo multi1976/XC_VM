@@ -19,7 +19,7 @@ Core keeps a channel on ffmpeg (and logs `source #N skipped: …`) when it uses
 transcoding, a logo, a custom ffmpeg command, a track map, RTMP output, an
 external push or a delay. The stream list shows the producer as **module**.
 
-## What the engine does (live, 0.3.1)
+## What the engine does (live)
 
 - One HTTP(S) GET of an MPEG-TS source, with the stream's user agent, proxy,
   cookie and headers. The source URL and those options are passed in a 0600
@@ -77,6 +77,36 @@ A created channel whose Transcoding Profile is **Playout - No Re-encode
 
 Only on MAIN for now (the module is MAIN-only): on a load balancer the same
 prepared films play through ffmpeg's concat.
+
+## Switching to another source inside the process (0.5)
+
+When the channel has other sources Source Health (0.10.0 or later) lets
+through, golive no longer exits when its source is lost: it reconnects the
+source for 10 s, then goes on with the next source, and the HLS numbering and
+the playlist go on with a discontinuity, as after a reconnect. Players stay on
+the channel. A 401, 403, 404, 410 or a page instead of video switches at once.
+
+- **Which sources** (`GoliveFailover`, from `source_health_scores`): never one
+  Source Health keeps out (dead, down, loop, a score under its threshold);
+  the same format first (video codec, size, audio codec), then the same codecs
+  in another size; another codec is left to the panel's restart. The better
+  score first; scores within 10 points, and sources not scored yet, keep the
+  panel's order. An account the provider says is full is skipped (one
+  connection on the lost source's own account is golive's own: it closes that
+  source before it opens the next).
+- **Never two connections**: the lost source is closed before the next is tried.
+- **Not back and forth**: a source that failed is not tried again for 10
+  minutes; after 3 switches in 15 minutes golive stops switching and leaves
+  the channel to the panel, as before (`flapping` in the stream's log).
+- **Nothing changes** without Source Health, without a score row for the
+  stream, or when the starting source's format is not known yet.
+- **Reported**: the engine writes `TMP_PATH golive/<id>.status.json` (the
+  source it plays and its last switch, labels only, never a URL);
+  `cron:golive_status` (every minute) writes each switch once to the stream
+  log as *Source Switch (in process)* and sets the panel's current source.
+
+No return to the first source yet: the channel comes back to it at its next
+restart (the daily Auto-Restart, for example).
 
 ## Update an installed module
 

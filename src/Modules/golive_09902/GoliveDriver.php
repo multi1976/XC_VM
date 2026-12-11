@@ -51,7 +51,7 @@ final class GoliveDriver implements SourceDriverInterface {
 			self::binaryPath(),
 			// the source URL goes to the 0600 config with the fetch options: provider
 			// URLs carry the account in their path, and argv is visible to `ps`
-			'--config', self::writeConfig((int) $ctx['stream_id'], $rUpstream, (array) ($ctx['fetch'] ?? [])),
+			'--config', self::writeConfig((int) $ctx['stream_id'], $rUpstream, (array) ($ctx['fetch'] ?? []), GoliveFailover::forStream((int) $ctx['stream_id'], (string) $ctx['url'], time())),
 			'--playlist', $rHls['dir'] . $rHls['playlist'],
 			'--segment', $rHls['dir'] . $rHls['segment_pattern'],
 			'--hls-time', (string) $rHls['seg_time'],
@@ -205,7 +205,13 @@ final class GoliveDriver implements SourceDriverInterface {
 		}
 	}
 
-	private static function writeConfig(int $streamId, string $source, array $fetch): string {
+	/** Where the engine tells which source it plays and its last switch (failover). */
+	public static function statusPath(int $streamId): string {
+		return TMP_PATH . 'golive/' . $streamId . '.status.json';
+	}
+
+	/** @param array{sources: list<array{url:string,label:string}>, label: string}|null $failover */
+	private static function writeConfig(int $streamId, string $source, array $fetch, ?array $failover = null): string {
 		$rDir = dirname(self::configPath($streamId));
 		if (!is_dir($rDir) && !@mkdir($rDir, 0700, true) && !is_dir($rDir)) {
 			throw new \RuntimeException('cannot create ' . $rDir);
@@ -213,7 +219,13 @@ final class GoliveDriver implements SourceDriverInterface {
 		$rFetch = array_intersect_key($fetch, array_flip(['user_agent', 'proxy', 'cookie', 'headers']));
 		$rPath = self::configPath($streamId);
 		$rTmp = $rPath . '.' . getmypid() . '.tmp';
-		if (file_put_contents($rTmp, json_encode(['source' => $source, 'fetch' => (object) $rFetch], JSON_UNESCAPED_SLASHES)) === false) {
+		$rConfig = ['source' => $source, 'fetch' => (object) $rFetch];
+		@unlink(self::statusPath($streamId));
+		if ($failover !== null) {
+			// the other sources carry accounts too: they stay in this 0600 file
+			$rConfig['failover'] = ['sources' => $failover['sources'], 'label' => $failover['label'], 'switch_after' => 10, 'status' => self::statusPath($streamId)];
+		}
+		if (file_put_contents($rTmp, json_encode($rConfig, JSON_UNESCAPED_SLASHES)) === false) {
 			throw new \RuntimeException('cannot write ' . $rPath);
 		}
 		@chmod($rTmp, 0600);

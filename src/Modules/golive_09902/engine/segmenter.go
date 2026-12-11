@@ -241,6 +241,7 @@ func (s *segmenter) discontinuity() {
 	s.ts = tsState{}
 	s.started, s.audioOnly = false, false
 	s.startPTS, s.lastPTS, s.maxPTS = -1, -1, -1
+	s.lagPTS, s.frozen = -1, false // another connection, perhaps another source: its own clock
 	s.buf = s.buf[:0]
 	s.disc = true
 }

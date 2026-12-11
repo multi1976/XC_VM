@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.4.1"
+const version = "0.5.0"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -39,6 +39,8 @@ type config struct {
 	Fetch        fetchOpts `json:"fetch"`
 	ReadTimeout  int       `json:"read_timeout"`  // seconds without a byte before the connection counts as lost
 	ReconnectSec int       `json:"reconnect_sec"` // how long a lost source is retried; 0 = exit at once
+	// the channel's other sources, in the order to try them (failover.go); none: as before
+	Failover *failoverConfig `json:"failover"`
 }
 
 func logf(format string, a ...any) {
@@ -142,12 +144,22 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 	window := time.Duration(cfg.ReconnectSec) * time.Second
 	stall := time.Duration(cfg.ReadTimeout) * time.Second
 
-	// The first connection fails fast, so core can fail over to the next source.
+	// The first connection fails fast, so core can fail over to the next source
+	// (or, with failover, golive tries the channel's other sources itself).
 	// Once data has flowed, a drop is retried here like ffmpeg's -reconnect: the
 	// numbering goes on and the playlist marks a discontinuity, so clients stay.
+	fo := newFailover(cfg.Failover, source)
+	switchWait := min(stall, 8*time.Second) // a source switched to answers fast, or it is skipped
 	body, ctype, err := connect(client, source, cfg.Fetch, stall)
 	if err != nil {
-		return err
+		if !fo.active() || window <= 0 {
+			return err
+		}
+		logf("source did not answer: %v; trying the channel's other sources", err)
+		if body, err = fo.next(client, cfg.Fetch, switchWait, time.Now().Add(window), err); err != nil {
+			return err
+		}
+		source, ctype = fo.current.URL, "switched"
 	}
 	logf("v%s connected (%s), segments of %d s, the first %d of %d s", version, ctype, hlsTime, seg.initCount, initTime)
 	for {
@@ -155,13 +167,32 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 		if !isRetryable(err) || window <= 0 {
 			return err
 		}
-		logf("source lost: %v; reconnecting for up to %s", err, window)
 		seg.discontinuity()
 		deadline := lastData.Add(window)
+		// With failover the lost source gets switch_after seconds, not the whole window.
+		retryUntil := deadline
+		if fo.active() {
+			retryUntil = lastData.Add(min(fo.switchAfter(), window))
+			logf("source lost: %v; reconnecting for up to %s, then the next source", err, fo.switchAfter())
+		} else {
+			logf("source lost: %v; reconnecting for up to %s", err, window)
+		}
 		backoff := 500 * time.Millisecond
 		attempts := 0
+		tryOthers := fo.active()
 		for {
-			if time.Now().Add(backoff).After(deadline) {
+			if tryOthers && (time.Now().Add(backoff).After(retryUntil) || hardFailure(err)) {
+				var nerr error
+				if body, nerr = fo.next(client, cfg.Fetch, switchWait, deadline, err); nerr == nil {
+					source = fo.current.URL
+					break
+				}
+				// No other source (or flapping): the source we have gets the rest of the window.
+				logf("%v; reconnecting %s until the window ends", nerr, fo.current.Label)
+				tryOthers = false
+				retryUntil = deadline
+			}
+			if time.Now().Add(backoff).After(retryUntil) {
 				return fmt.Errorf("source gone for %s (%d reconnect attempts): %w", window, attempts, err)
 			}
 			time.Sleep(backoff)
@@ -177,6 +208,16 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 		}
 	}
 }
+
+// httpStatus is a source's answer other than 200.
+type httpStatus struct{ code int }
+
+func (e httpStatus) Error() string { return fmt.Sprintf("source answered HTTP %d", e.code) }
+
+// notTS is an answer of 200 that is not MPEG-TS (a provider's refusal page).
+type notTS struct{ msg string }
+
+func (e notTS) Error() string { return e.msg }
 
 // retryable marks source-side failures a reconnect may cure.
 type retryable struct{ error }
@@ -204,7 +245,7 @@ func connect(client *http.Client, source string, f fetchOpts, wait time.Duration
 	ct := resp.Header.Get("Content-Type")
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, "", retryable{fmt.Errorf("source answered HTTP %d", resp.StatusCode)}
+		return nil, "", retryable{httpStatus{resp.StatusCode}}
 	}
 	if strings.Contains(ct, "mpegurl") {
 		resp.Body.Close()
@@ -219,7 +260,7 @@ func connect(client *http.Client, source string, f fetchOpts, wait time.Duration
 		if len(head) == 0 && perr != nil {
 			return nil, "", retryable{fmt.Errorf("source answered HTTP 200 (%s) but sent nothing in %s", ct, wait)}
 		}
-		return nil, "", retryable{fmt.Errorf("source answered HTTP 200 (%s) but no MPEG-TS: %q", ct, snippet(head))}
+		return nil, "", retryable{notTS{fmt.Sprintf("source answered HTTP 200 (%s) but no MPEG-TS: %q", ct, snippet(head))}}
 	}
 	return readCloser{br, resp.Body}, ct, nil
 }

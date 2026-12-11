@@ -1,0 +1,137 @@
+<?php
+
+namespace XcVm\Module\SourceHealth {
+	// The real class when Source Health is in this tree, else a stand-in.
+	$rReal = glob(dirname(__DIR__, 2) . '/src/Modules/source-health_*/SourceProber.php')[0] ?? null;
+	if ($rReal !== null && !class_exists(SourceProber::class, false)) {
+		require_once $rReal;
+	}
+	if (!class_exists(SourceProber::class, false)) {
+		/** The two methods golive uses from Source Health, as 0.10.0 defines them. */
+		final class SourceProber {
+			public static function normalize(string $rSource): string {
+				return (string) preg_replace('~^golive(s?)://~i', 'http$1://', trim($rSource));
+			}
+
+			public static function key(string $rSource): string {
+				return md5(self::normalize($rSource));
+			}
+
+			public static function accountKey(string $rUrl): ?string {
+				$p = parse_url(self::normalize($rUrl));
+				$rPath = explode('/', trim((string) ($p['path'] ?? ''), '/'));
+				return empty($p['host']) ? null : $p['host'] . ':' . ($p['port'] ?? 80) . '/' . ($rPath[1] ?? '') . '/' . ($rPath[2] ?? '');
+			}
+		}
+	}
+}
+
+namespace {
+	use PHPUnit\Framework\TestCase;
+	use XcVm\Module\Golive\GoliveFailover;
+	use XcVm\Module\SourceHealth\SourceProber;
+
+	/**
+	 * golive 0.5's list of sources to switch to: only what Source Health lets
+	 * through, the same format first, the better score first, and nothing at
+	 * all when the starting source's format is not known.
+	 */
+	final class GoliveFailoverTest extends \PHPUnit\Framework\TestCase {
+		private const NOW = 1_800_000_000;
+
+		public static function setUpBeforeClass(): void {
+			require_once dirname(__DIR__, 2) . '/src/Modules/golive_09902/GoliveDriver.php';
+			require_once dirname(__DIR__, 2) . '/src/Modules/golive_09902/GoliveFailover.php';
+			require_once dirname(__DIR__, 2) . '/src/Modules/golive_09902/GoliveStatusCronJob.php';
+		}
+
+		private static function row(int $rPos, ?int $rScore, string $rV = 'h264', int $rW = 1920, int $rH = 1080, string $rA = 'aac', int $rExcluded = 0): array {
+			return ['position' => $rPos, 'score' => $rScore, 'excluded' => $rExcluded, 'video_codec' => $rV, 'width' => $rW, 'height' => $rH, 'audio_codec' => $rA];
+		}
+
+		/** @param list<array{0:string,1:array}> $rRows source => score row */
+		private static function plan(string $rUrl, array $rRows, array $rAccounts = []): ?array {
+			$rScores = [];
+			foreach ($rRows as [$rSource, $rRow]) {
+				if ($rRow !== null) {
+					$rScores[SourceProber::key($rSource)] = $rRow;
+				}
+			}
+			return GoliveFailover::plan($rUrl, array_column($rRows, 0), $rScores, $rAccounts, self::NOW);
+		}
+
+		public function testSameFormatFirstThenAnotherSizeAndNeverAnotherCodec(): void {
+			$rOut = self::plan('golive://a.example/live/u/p/1.ts', [
+				['golive://a.example/live/u/p/1.ts', self::row(0, 70)],
+				['golive://b.example/live/u/p/1.ts', self::row(1, 40, 'h264', 1280, 720)],      // HD, same codecs
+				['golive://c.example/live/u/p/1.ts', self::row(2, 90, 'h264', 1920, 1080, 'ac3')], // AC3: a restart
+				['http://d.example/live/u/p/1.ts', self::row(3, 50)],                              // Full HD AAC
+				['golive://e.example/live/u/p/1.ts', self::row(4, 80, 'hevc')],                    // HEVC: a restart
+				['golive://f.example/live/u/p/1.ts', self::row(5, 95, 'h264', 1920, 1080, 'aac', 1)], // kept out
+				['rtmp://g.example/live/1', self::row(6, 99)],                                    // not for golive
+			]);
+
+			$this->assertSame('source 1', $rOut['label']);
+			$this->assertSame([['http://d.example/live/u/p/1.ts', 'source 4'], ['http://b.example/live/u/p/1.ts', 'source 2']], array_map(static fn (array $c): array => [$c['url'], $c['label']], $rOut['sources']));
+		}
+
+		public function testTheBetterScoreFirstButCloseScoresKeepThePanelsOrder(): void {
+			$rOut = self::plan('golive://a.example/live/u/p/1.ts', [
+				['golive://a.example/live/u/p/1.ts', self::row(0, 70)],
+				['golive://b.example/live/u/p/1.ts', self::row(1, 60)],
+				['golive://c.example/live/u/p/1.ts', self::row(2, 65)],   // within 10 of b: the panel's order
+				['golive://d.example/live/u/p/1.ts', self::row(3, 90)],   // clearly better: first
+				['golive://e.example/live/u/p/1.ts', self::row(4, null)], // not scored yet: after the scored ones
+			]);
+			$this->assertSame(['source 4', 'source 2', 'source 3', 'source 5'], array_column($rOut['sources'], 'label'));
+		}
+
+		public function testNoListWithoutAKnownFormatForTheStartingSource(): void {
+			$this->assertNull(self::plan('golive://a.example/live/u/p/1.ts', [
+				['golive://a.example/live/u/p/1.ts', self::row(0, 70, '')],
+				['golive://b.example/live/u/p/1.ts', self::row(1, 60)],
+			]), 'golive cannot tell which sources play on');
+			$this->assertNull(self::plan('golive://a.example/live/u/p/1.ts', [
+				['golive://a.example/live/u/p/1.ts', null],
+				['golive://b.example/live/u/p/1.ts', self::row(1, 60)],
+			]), 'no row for the starting source');
+			$this->assertNull(self::plan('golive://a.example/live/u/p/1.ts', [
+				['golive://a.example/live/u/p/1.ts', self::row(0, 70)],
+				['golive://b.example/live/u/p/1.ts', self::row(1, 60, 'hevc')],
+			]), 'nothing in a format that plays on');
+		}
+
+		public function testAFullAccountIsSkippedExceptForTheConnectionGoliveLetsGo(): void {
+			$rAcct = static fn (string $rUrl, int $rActive, int $rMax, int $rAgo = 60): array => [md5((string) SourceProber::accountKey($rUrl)) => ['api' => 1, 'max_conn' => $rMax, 'active_cons' => $rActive, 'checked_at' => self::NOW - $rAgo]];
+			$rRows = [
+				['golive://a.example/live/u/p/1.ts', self::row(0, 70)],
+				['golive://a.example/live/u/p/2.ts', self::row(1, 60)], // same account as the one golive leaves
+				['golive://b.example/live/x/y/1.ts', self::row(2, 60)], // another account, full
+			];
+			$rAccounts = $rAcct('golive://a.example/live/u/p/1.ts', 1, 1) + $rAcct('golive://b.example/live/x/y/1.ts', 2, 2);
+			$this->assertSame(['source 2'], array_column(self::plan('golive://a.example/live/u/p/1.ts', $rRows, $rAccounts)['sources'], 'label'));
+
+			$rStale = $rAcct('golive://a.example/live/u/p/1.ts', 1, 1) + $rAcct('golive://b.example/live/x/y/1.ts', 2, 2, 7200);
+			$this->assertSame(['source 2', 'source 3'], array_column(self::plan('golive://a.example/live/u/p/1.ts', $rRows, $rStale)['sources'], 'label'), 'an old answer says nothing about now');
+		}
+
+		public function testASwitchIsLoggedOnceAndThePanelShowsTheSourceTheEnginePlays(): void {
+			defined('SERVER_ID') || define('SERVER_ID', 1);
+			$rDb = new \TestDb();
+			foreach (['streams', 'streams_servers'] as $rTable) {
+				$rDb->exec(\XcVm\Tests\Support\InstallSchema::table($rTable));
+			}
+			\XcVm\Infrastructure\Database\DatabaseFactory::set($rDb);
+			$rDb->query('INSERT INTO `streams` (`id`, `type`, `stream_display_name`, `stream_source`) VALUES (5, 1, ?, ?)', 'Ch', json_encode(['golive://a.example/1.ts', 'golive://b.example/1.ts', 'golive://c.example/1.ts']));
+			$rDb->query('INSERT INTO `streams_servers` (`stream_id`, `server_id`, `current_source`) VALUES (5, 1, ?)', 'golive://a.example/1.ts');
+			$rSeen = sys_get_temp_dir() . '/golive-seen-' . bin2hex(random_bytes(3));
+			$rStatus = ['source' => 'source 3', 'switches' => 1, 'last' => ['at' => self::NOW, 'from' => 'source 1', 'to' => 'source 3', 'why' => 'HTTP 404']];
+
+			$this->assertSame(1, \XcVm\Module\Golive\GoliveStatusCronJob::one(5, $rStatus, $rSeen));
+			$this->assertSame(0, \XcVm\Module\Golive\GoliveStatusCronJob::one(5, $rStatus, $rSeen), 'the same switch is logged once');
+			$this->assertSame('golive://c.example/1.ts', $rDb->pdo->query('SELECT `current_source` FROM `streams_servers` WHERE `stream_id` = 5')->fetchColumn());
+			$this->assertSame('source 1 -> source 3 (HTTP 404)', \XcVm\Module\Golive\GoliveStatusCronJob::line($rStatus['last']));
+			@unlink($rSeen);
+		}
+	}
+}

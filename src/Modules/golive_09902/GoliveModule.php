@@ -2,6 +2,7 @@
 
 namespace XcVm\Module\Golive;
 
+use XcVm\Cli\CommandRegistry;
 use XcVm\Core\Events\ListensTo;
 use XcVm\Core\Events\Stream\StreamsDeletedEvent;
 use XcVm\Core\Module\BaseModule;
@@ -18,18 +19,29 @@ class GoliveModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.3.1';
+		return '0.5.0';
+	}
+
+	public function registerCommands(CommandRegistry $registry): void {
+		$registry->register(new GoliveStatusCronJob());
+	}
+
+	/** The engines' source switches, into the stream log and the panel's current source. */
+	public function getCronEntries(): array {
+		return ['* * * * *' => 'cron:golive_status'];
 	}
 
 	public function install(): void {
 		GoliveDriver::ensureExecutable();
 	}
 
-	/** The per-stream fetch-option files of deleted streams. */
+	/** The per-stream fetch-option and status files of deleted streams. */
 	#[ListensTo(StreamsDeletedEvent::class)]
 	public function onStreamsDeleted(StreamsDeletedEvent $event): void {
 		foreach ($event->streamIds as $rID) {
 			@unlink(GoliveDriver::configPath((int) $rID));
+			@unlink(GoliveDriver::statusPath((int) $rID));
+			@unlink(GoliveDriver::statusPath((int) $rID) . '.seen');
 		}
 	}
 }
