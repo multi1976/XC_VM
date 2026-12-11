@@ -40,7 +40,8 @@ if (!function_exists('xc_newui_vendor_manifest')) {
             ],
             'flatpickr' => [
                 'css' => [$b . 'flatpickr/flatpickr.css'],
-                'js'  => [$b . 'flatpickr/flatpickr.js'],
+                // expiry-picker.js: the expiry field of lines and devices (month follows, +N months, Apply)
+                'js'  => [$b . 'flatpickr/flatpickr.js', 'assets/js/expiry-picker.js'],
             ],
             'sweetalert2' => [
                 'css' => [$b . 'sweetalert2/sweetalert2.css'],

@@ -506,7 +506,8 @@ LayoutRenderer::renderFooter('admin');
         // the migration dropped it and left a bare text box. allowInput keeps typing
         // and pasting a date working.
         if (window.flatpickr) {
-            flatpickr('#exp_date', {
+            // Month and year follow the calendar, +N months, Apply, and what will be saved (expiry-picker.js).
+            (window.xcExpiryPicker || flatpickr)('#exp_date', {
                 enableTime: true,
                 time_24hr: true,
                 allowInput: true,

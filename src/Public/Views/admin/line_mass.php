@@ -337,7 +337,8 @@ LayoutRenderer::renderFooter('admin');
 
         // Date picker for the expiry field.
         if (window.flatpickr) {
-            flatpickr('#exp_date', {
+            // Month and year follow the calendar, +N months, Apply, and what will be saved (expiry-picker.js).
+            (window.xcExpiryPicker || flatpickr)('#exp_date', {
                 enableTime: true,
                 time_24hr: true,
                 dateFormat: 'Y-m-d H:i'
