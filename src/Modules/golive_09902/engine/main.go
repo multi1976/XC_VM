@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.4.0"
+const version = "0.4.1"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`

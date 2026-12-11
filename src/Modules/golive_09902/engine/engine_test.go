@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -445,5 +446,62 @@ func TestFrozenTimestampsStillCutByClock(t *testing.T) {
 		if d <= 0 || d > 14.5 {
 			t.Errorf("segment %d: EXTINF %.2f s", i, d)
 		}
+	}
+}
+
+// A provider that stalls for longer than a segment and then catches up in a
+// burst, with B-frames out of order: the clock takes over once per stall and
+// hands back once, and the log says so once, not on every frame around the
+// threshold.
+func TestStallAndBurstSwitchClockOncePerStall(t *testing.T) {
+	clock := time.Unix(0, 0)
+	s := newSegmenter(10, func([]byte, float64, bool) error { return nil })
+	s.now = func() time.Time { return clock }
+	var logs []string
+	s.logf = func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) }
+
+	order := []int64{0, 3, 1, 2} // I P B B: decode order, PTS out of order
+	frame := int64(0)
+	emit := func(step time.Duration) {
+		for _, o := range order {
+			pts := (frame + o) * 3600 // 25 fps
+			clock = clock.Add(step)
+			_ = s.frame(pts, o == 0)
+		}
+		frame += int64(len(order))
+	}
+	switches := 0
+	was := false
+	for stall := 0; stall < 5; stall++ {
+		for i := 0; i < 50; i++ { // 8 s in real time
+			emit(40 * time.Millisecond)
+			if s.frozen != was {
+				switches++
+				was = s.frozen
+			}
+		}
+		clock = clock.Add(12 * time.Second) // the provider stalls
+		for i := 0; i < 100; i++ {          // 16 s of media in 4 s: the burst catches up
+			emit(10 * time.Millisecond)
+			if s.frozen != was {
+				switches++
+				was = s.frozen
+			}
+		}
+	}
+	if switches != 10 {
+		t.Errorf("clock switched %d times over 5 stalls, want 10 (on and off once each)", switches)
+	}
+	var on, off int
+	for _, l := range logs {
+		if strings.Contains(l, "not advancing") {
+			on++
+		}
+		if strings.Contains(l, "advancing again") {
+			off++
+		}
+	}
+	if on != 1 || off != 1 {
+		t.Errorf("log: %d 'not advancing' and %d 'advancing again' lines, want 1 each: %q", on, off, logs)
 	}
 }

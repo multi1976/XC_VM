@@ -26,6 +26,12 @@ type segmenter struct {
 	forced    int  // cuts made without a keyframe
 	disc      bool // the next segment follows a lost source
 	frozen    bool // timestamps stopped advancing
+	frozenN   int  // times they did, for the log
+
+	// how far the source's timestamps have fallen behind the clock since they
+	// last kept up: measured across segments, unlike the segment's own start
+	lagPTS  int64 // -1 unknown
+	lagWall time.Time
 
 	// totals for progress
 	outDur   float64
@@ -36,7 +42,7 @@ type segmenter struct {
 }
 
 func newSegmenter(segTime float64, out func([]byte, float64, bool) error) *segmenter {
-	return &segmenter{segTime: segTime, out: out, now: time.Now, logf: func(string, ...any) {}, startPTS: -1, lastPTS: -1, maxPTS: -1}
+	return &segmenter{segTime: segTime, out: out, now: time.Now, logf: func(string, ...any) {}, startPTS: -1, lastPTS: -1, maxPTS: -1, lagPTS: -1}
 }
 
 // push takes one 188-byte packet.
@@ -113,6 +119,7 @@ func (s *segmenter) frame(pts int64, key bool) error {
 		s.open(pts)
 		return nil
 	}
+	s.watchClock(pts)
 	dur := s.duration(pts)
 	target := s.segTime
 	if s.cuts < s.initCount && s.initTime > 0 && s.initTime < target {
@@ -136,27 +143,66 @@ func (s *segmenter) frame(pts int64, key bool) error {
 
 func (s *segmenter) duration(pts int64) float64 {
 	wall := s.now().Sub(s.startWall).Seconds()
+	if s.frozen {
+		return wall
+	}
 	if pts >= 0 && s.startPTS >= 0 {
 		if d := ptsDelta(s.startPTS, pts); d >= 0 {
-			media := float64(d) / 90000
-			// Timestamps a whole segment behind the clock are not advancing (a
-			// provider sending frozen PTS): time the segment by the clock, or it
-			// would never be cut. A burst (media ahead of the clock) is fine.
-			if wall-media > s.segTime {
-				if !s.frozen {
-					s.frozen = true
-					s.logf("source timestamps not advancing: segments timed by the clock")
-				}
-				return wall
-			}
-			if s.frozen {
-				s.frozen = false
-				s.logf("source timestamps advancing again")
-			}
-			return media
+			return float64(d) / 90000
 		}
 	}
 	return wall
+}
+
+// watchClock decides whether segments are timed by the source's timestamps or
+// by the clock. Timestamps more than a segment behind the clock are not
+// advancing (a provider sending frozen PTS): time segments by the clock, or
+// they would never be cut. They are trusted again only once they are back
+// within half a segment, so a provider that stalls and then catches up in a
+// burst, or B-frames out of order around the threshold, do not switch back
+// and forth.
+func (s *segmenter) watchClock(pts int64) {
+	lag := s.lag(pts)
+	switch {
+	case !s.frozen && lag > s.segTime:
+		s.frozen = true
+		s.frozenN++
+		if s.frozenN == 1 {
+			s.logf("source timestamps not advancing: segments timed by the clock")
+		} else if s.frozenN%50 == 0 {
+			s.logf("source timestamps not advancing again: segments timed by the clock (%d times so far)", s.frozenN)
+		}
+	case s.frozen && lag < s.segTime/2:
+		s.frozen = false
+		if s.frozenN == 1 {
+			s.logf("source timestamps advancing again")
+		}
+	}
+}
+
+// lag is how many seconds the source's timestamps are behind the clock since
+// they last kept up with it; a burst ahead of the clock or a timestamp jump
+// starts the count again.
+func (s *segmenter) lag(pts int64) float64 {
+	now := s.now()
+	if pts < 0 {
+		return 0 // no timestamp: duration() times the segment by the clock anyway
+	}
+	if s.lagPTS < 0 {
+		s.lagPTS, s.lagWall = pts, now
+		return 0
+	}
+	d := ptsDelta(s.lagPTS, pts)
+	if d < -90000*5 || d > 90000*30 {
+		s.lagPTS, s.lagWall = pts, now
+		return 0
+	}
+	lag := now.Sub(s.lagWall).Seconds() - float64(d)/90000
+	if lag < 0 {
+		s.lagPTS, s.lagWall = pts, now
+		return 0
+	}
+	return lag
 }
 
 func (s *segmenter) open(pts int64) {
