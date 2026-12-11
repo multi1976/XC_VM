@@ -398,7 +398,8 @@ if ($rExtension) {
 				}
 
 				if (!(empty($rUserInfo['allowed_ips']) || in_array($rIP, array_map('gethostbyname', $rUserInfo['allowed_ips'])))) {
-					DatabaseLogger::clientLog($rStreamID, $rUserInfo['id'], 'IP_BAN', $rIP);
+					// A restreamer line's refusals are always logged: Restream Watch learns its servers' new addresses from them.
+					DatabaseLogger::clientLog($rStreamID, $rUserInfo['id'], 'IP_BAN', $rIP, '', (bool) $rUserInfo['is_restreamer']);
 					generateError('NOT_IN_ALLOWED_IPS');
 				}
 

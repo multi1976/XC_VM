@@ -82,7 +82,7 @@ final class RtmpViewerAuth {
 			return $rRefuse('USER_DISABLED');
 		}
 		if (!empty($rUserInfo['allowed_ips']) && !in_array($rIP, array_map('gethostbyname', $rUserInfo['allowed_ips']))) {
-			return $rRefuse('IP_BAN');
+			return $rRefuse('IP_BAN', '', (bool) $rUserInfo['is_restreamer']);
 		}
 
 		$rCountryCode = (string) (GeoIPService::getIPInfo($rIP)['country']['iso_code'] ?? '');

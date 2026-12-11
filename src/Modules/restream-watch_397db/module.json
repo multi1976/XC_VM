@@ -1,0 +1,14 @@
+{
+    "name": "restream-watch",
+    "title": "Restream Watch",
+    "hash_id": "397db253b5ba32efbad101c7c66490df",
+    "description": "Keeps restreamer lines to their own servers. For every protected restreamer line it keeps the list of its servers' addresses in the line's allowed IPs, so the core refuses everyone else. One new address that keeps trying from a restream tool is added with a notification; two or more new addresses within an hour stay refused with a red notification; a player that tries the line is refused and reported; an address unused for 30 days is removed. Admin only.",
+    "version": "0.1.0",
+    "requires_core": "",
+    "environment": "main",
+    "priority": 0,
+    "dependencies": [],
+    "optional_dependencies": [],
+    "has_navbar": true,
+    "has_settings": false
+}
