@@ -431,6 +431,9 @@ LayoutRenderer::renderFooter('admin');
                         if (d === 1) {
                             return dot + '<span class="badge bg-label-success">' + esc(fmtUptime(row.uptime)) + '</span>';
                         }
+                        if (d === 6 && row.build_error) {
+                            return '<span class="badge bg-label-danger" title="' + esc(row.build_error) + '" data-bs-toggle="tooltip">Build stopped</span>';
+                        }
                         if (d === 6) {
                             return '<span class="badge bg-label-primary">' + (row.encode_pct != null ? esc(row.encode_pct) + '% DONE' : 'Converting') + '</span>';
                         }

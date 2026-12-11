@@ -66,7 +66,12 @@ class VodCronJob implements CommandInterface {
 					echo "\t" . 'Build Is Still Going!' . "\n";
 				} else {
 					$rSourcesLeft = array_diff(json_decode($rStream['stream_source'], true), json_decode($rStream['cchannel_rsources'], true));
-					if (count($rSourcesLeft) > 0) {
+					// A build stopped by its check (files a playout channel cannot play) waits for
+					// the channel to be saved again; queueing it here would only fail again.
+					$rStopped = (json_decode((string) ($rStream['progress_info'] ?? ''), true)['cc_encode']['phase'] ?? null) === 'failed';
+					if ($rStopped) {
+						echo "\t" . 'Build stopped by its check: waits for the channel to be saved again' . "\n";
+					} elseif (count($rSourcesLeft) > 0) {
 						echo "\t" . 'Needs Updating!' . "\n";
 						// The queue is MAIN's table: in mode 2 QueueSink asks MAIN.
 						StreamProcess::queueChannel($rStream['id']);

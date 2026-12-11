@@ -205,6 +205,9 @@ class ChannelService {
 					}
 				}
 
+				// Saving the channel again is the answer to a build its check stopped: the next build runs.
+				$db->query("UPDATE `streams_servers` SET `progress_info` = '' WHERE `stream_id` = ? AND `progress_info` LIKE '%\"phase\":\"failed\"%';", $rInsertID);
+
 				if ($rReencode) {
 					ApiClient::request(['action' => 'stream', 'sub' => 'stop', 'stream_ids' => [$rInsertID]]);
 					$db->query("UPDATE `streams_servers` SET `pids_create_channel` = '[]', `cchannel_rsources` = '[]' WHERE `stream_id` = ?;", $rInsertID);

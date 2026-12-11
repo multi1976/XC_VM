@@ -607,6 +607,10 @@ class SearchAjaxController extends BaseAjaxController {
 			if (0 < $rLeft && isset($rEncodeInfo['cc_encode']['pct'])) {
 				$rPercent += floatval($rEncodeInfo['cc_encode']['pct']) / count($rSources);
 			}
+			// Every source is in but the build is still finishing (cards, list, timeline).
+			if ($rLeft === 0 && ($rEncodeInfo['cc_encode']['phase'] ?? null) === 'finishing') {
+				$rPercent = 99;
+			}
 
 			return ['kind' => 'progress', 'percent' => intval($rPercent)];
 		}

@@ -1230,6 +1230,11 @@ class TableController extends BaseAdminController {
 								if (count(json_decode((string) $rRow["cchannel_rsources"], true) ?: []) != count(json_decode((string) $rRow["stream_source"], true) ?: []) && !$rRow["parent_id"]) {
 									$rActualStatus = 6;
 								}
+								// A build still finishing (cards, list, timeline) or stopped before it began.
+								$rBuildPhase = json_decode($rRow["progress_info"] ?? '', true)["cc_encode"]["phase"] ?? null;
+								if (in_array($rBuildPhase, ['finishing', 'failed'], true) && !$rRow["parent_id"]) {
+									$rActualStatus = 6;
+								}
 							}
 						} elseif ((int) $rRow["direct_source"] == 1) {
 							$rActualStatus = 5;
@@ -1242,6 +1247,7 @@ class TableController extends BaseAdminController {
 
 						// Convert-to-channel encode progress (status 6).
 						$rEncodePct = null;
+						$rBuildError = null;
 						if ($rActualStatus == 6) {
 							$rSources = json_decode($rRow["stream_source"], true);
 							$rLeft = count(array_diff($rSources, json_decode($rRow["cchannel_rsources"], true)));
@@ -1251,6 +1257,12 @@ class TableController extends BaseAdminController {
 								$rPercent += floatval($rEncodeInfo["cc_encode"]["pct"]) / count($rSources);
 							}
 							$rEncodePct = (int) $rPercent;
+							if (($rEncodeInfo["cc_encode"]["phase"] ?? null) === 'finishing') {
+								$rEncodePct = min($rEncodePct, 99);
+							}
+							if (($rEncodeInfo["cc_encode"]["phase"] ?? null) === 'failed') {
+								$rBuildError = (string) ($rEncodeInfo["cc_encode"]["error"] ?? 'The build stopped.');
+							}
 						}
 
 						// Restart-fails indicator [count, secondsSinceLast] for running/starting/down live.
@@ -1358,6 +1370,7 @@ class TableController extends BaseAdminController {
 							"status" => $rActualStatus,
 							"uptime" => $rActualStatus == 1 ? $rSeconds : null,
 							"encode_pct" => $rEncodePct,
+							"build_error" => $rBuildError,
 							"fails" => $rFailRow,
 							"on_demand" => (int) $rRow["on_demand"],
 							"epg" => $rEPG,

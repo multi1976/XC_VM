@@ -133,4 +133,22 @@ final class PlayoutPrepTest extends TestCase {
 			exec('rm -rf ' . escapeshellarg($rDir));
 		}
 	}
+
+	public function testFilesAPlayoutChannelCannotPlayAreFoundBeforeTheBuild(): void {
+		$rProbe = static fn (string $rCodec, string $rPix = 'yuv420p'): array => ['codecs' => ['video' => $rCodec === '' ? '' : ['codec_name' => $rCodec, 'pix_fmt' => $rPix], 'audio' => ['codec_name' => 'ac3']]];
+		$rOut = PlayoutPrep::problems([
+			'/m/a.mkv' => $rProbe('h264'),
+			'/m/b.mkv' => $rProbe('h264', 'yuvj420p'),
+			'/m/c.mkv' => $rProbe('h264'),
+			'/m/hevc.mkv' => $rProbe('hevc'),
+			'/m/ten.mkv' => $rProbe('h264', 'yuv420p10le'),
+			'/m/radio.mp3' => $rProbe(''),
+			'/m/broken.mkv' => false,
+			'vod:9' => null,
+		]);
+		$this->assertSame(['/m/hevc.mkv', '/m/ten.mkv', '/m/radio.mp3', '/m/broken.mkv'], array_keys($rOut), 'other audio, sizes and rates play; a file not on this server is left to the build');
+		$this->assertStringContainsString('hevc while the channel\'s is h264', $rOut['/m/hevc.mkv']);
+		$this->assertStringContainsString('yuv420p10le', $rOut['/m/ten.mkv']);
+		$this->assertSame([], PlayoutPrep::problems(['/m/a.mkv' => $rProbe('h264'), '/m/x.mkv' => $rProbe('h264')]));
+	}
 }

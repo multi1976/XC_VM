@@ -43,6 +43,50 @@ final class PlayoutPrep {
 		return ['id' => (int) $m[1], 'epoch' => (int) $m[2]];
 	}
 
+	/** Picture formats every player decodes: 8-bit 4:2:0. */
+	public const PIX_FMTS = ['yuv420p', 'yuvj420p'];
+
+	/**
+	 * The items a playout channel cannot play as they are, checked before the
+	 * build starts: copied video must be one codec in a format every player
+	 * decodes, and the file must be readable. Audio, size and frame rate do not
+	 * matter (audio is converted, players follow size and rate).
+	 *
+	 * @param array<string, mixed> $rProbes source => FFprobeRunner::probeStream(), null when the file is not on this server
+	 * @return array<string, string> source => what is wrong
+	 */
+	public static function problems(array $rProbes): array {
+		$rCodecs = [];
+		foreach ($rProbes as $rProbe) {
+			$rCodec = is_array($rProbe) ? (string) ($rProbe['codecs']['video']['codec_name'] ?? '') : '';
+			if ($rCodec !== '') {
+				$rCodecs[$rCodec] = ($rCodecs[$rCodec] ?? 0) + 1;
+			}
+		}
+		arsort($rCodecs);
+		$rMain = (string) array_key_first($rCodecs);
+		$rOut = [];
+		foreach ($rProbes as $rSource => $rProbe) {
+			if ($rProbe === null) {
+				continue; // not on this server: the build skips it as before
+			}
+			$rVideo = is_array($rProbe) ? ($rProbe['codecs']['video'] ?? null) : null;
+			$rCodec = is_array($rVideo) ? (string) ($rVideo['codec_name'] ?? '') : '';
+			$rPix = is_array($rVideo) ? (string) ($rVideo['pix_fmt'] ?? '') : '';
+			$rWhy = match (true) {
+				$rProbe === false => 'the file cannot be read',
+				$rCodec === '' => 'it has no video',
+				$rCodec !== $rMain => 'its video is ' . $rCodec . ' while the channel\'s is ' . $rMain . ': copied video must be one codec',
+				$rPix !== '' && !in_array($rPix, self::PIX_FMTS, true) => 'its picture is ' . $rPix . ': players expect 8-bit 4:2:0 (yuv420p)',
+				default => '',
+			};
+			if ($rWhy !== '') {
+				$rOut[(string) $rSource] = $rWhy;
+			}
+		}
+		return $rOut;
+	}
+
 	public static function isPlayout(array $rStream): bool {
 		return intval($rStream['transcode_profile_id'] ?? 0) === self::PROFILE;
 	}

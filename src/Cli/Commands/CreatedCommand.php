@@ -108,6 +108,21 @@ class CreatedCommand implements CommandInterface {
 		}
 		// Playout (golive): every item is copied; only the audio is made AAC 48 kHz stereo.
 		$rPlayout = PlayoutPrep::isPlayout($rStreamInfo);
+		if ($rPlayout && ($rProblems = PlayoutPrep::problems($rProbes)) !== []) {
+			// Checked before anything is built: one file a player cannot decode
+			// would freeze or blank the channel when its turn comes.
+			$rLines = [];
+			foreach ($rProblems as $rSource => $rWhy) {
+				$rName = basename((string) ($this->localSource($rSource)[1] ?: $rSource));
+				$rLines[] = $rName . ': ' . $rWhy;
+				echo 'Cannot play as it is: ' . $rName . ' - ' . $rWhy . "\n";
+			}
+			$rError = count($rProblems) . ' file(s) cannot be played without re-encoding; remove them or re-encode them, then save the channel again. ' . implode('; ', array_slice($rLines, 0, 5)) . (count($rLines) > 5 ? '; and ' . (count($rLines) - 5) . ' more' : '');
+			StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['progress_info' => json_encode(['cc_encode' => ['phase' => 'failed', 'error' => mb_substr($rError, 0, 1000)]], JSON_UNESCAPED_UNICODE)], $db);
+			echo 'Build stopped.' . "\n";
+			@unlink(CREATED_PATH . $rStreamID . '_.create');
+			return 1;
+		}
 		$rHasProfile = !$rPlayout && !empty($rStreamInfo['transcode_profile_id']) && !empty($rStreamInfo['profile_options']);
 		$rPlan = StreamProcess::channelItemPlan($rFingerprints, $rHasProfile ? ['v' => 'profile', 'a' => 'profile'] : null);
 		// No profile: items off the dominant target are re-encoded TO it (channelTranscodeArgs).
@@ -231,7 +246,9 @@ class CreatedCommand implements CommandInterface {
 			StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['cchannel_rsources' => json_encode($rServerInfo['cchannel_rsources'])], $db);
 		}
 
-		StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['progress_info' => ''], $db);
+		// Every source is in; the cards, the list and the timeline are still to come:
+		// the panel shows 99 % until they are, not 100 % (SearchAjaxController).
+		StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['progress_info' => json_encode(['cc_encode' => ['phase' => 'finishing']])], $db);
 
 		// Playout: each film's title (for the EPG) and an "Up next" card before it (unless switched off).
 		$rCards = $rPlayout ? $this->buildCards($rStreamID, $rStreamInfo['stream_source'], $rProbes, PlayoutPrep::bumpersOn($rStreamInfo)) : [];
@@ -317,12 +334,35 @@ class CreatedCommand implements CommandInterface {
 		// first (the portable copy MAIN's daily cron uses), so without this an
 		// incremental rebuild's EPG would reflect the previous build's timeline.
 		StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['cc_info' => $rInfoJson], $db);
+		StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['progress_info' => ''], $db);
+		// The build is over: golive plays a channel only once no build holds it.
+		@unlink(CREATED_PATH . $rStreamID . '_.create');
+		if ($rPlayout) {
+			$this->startOver((int) $rStreamID, (int) $rServerInfo['server_stream_id'], $db);
+		}
 		CreatedChannelEpg::regenerate((int) $rStreamID);
 
 		echo 'Completed!' . "\n";
-		@unlink(CREATED_PATH . $rStreamID . '_.create');
 
 		return 0;
+	}
+
+	/**
+	 * A rebuilt playout channel starts over from its first film: its clock
+	 * (stream_started) belonged to the old list, so a restart would resume
+	 * somewhere in the middle of the new one, and its EPG would follow the old
+	 * clock while the engine still plays the old items. The clock is cleared, so
+	 * the next start begins at the first film and anchors the EPG there; a
+	 * channel that is running is restarted now to pick up the new list.
+	 */
+	private function startOver(int $rStreamID, int $rServerStreamID, object $db): void {
+		$db->query('SELECT `monitor_pid`, `pid` FROM `streams_servers` WHERE `server_stream_id` = ?;', $rServerStreamID);
+		$rRow = $db->get_row() ?: [];
+		StreamStateWriter::updateRow($rServerStreamID, ['stream_started' => 0], $db);
+		if ((int) ($rRow['monitor_pid'] ?? 0) > 0 || (int) ($rRow['pid'] ?? 0) > 0) {
+			echo 'Restarting the channel from its first film.' . "\n";
+			StreamProcess::startMonitor($rStreamID, 1);
+		}
 	}
 
 	/**

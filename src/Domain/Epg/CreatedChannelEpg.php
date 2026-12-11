@@ -147,6 +147,48 @@ class CreatedChannelEpg {
 			$db->query('INSERT INTO `epg_data` (`epg_id`,`channel_id`,`start`,`end`,`lang`,`title`,`description`) VALUES ' . implode(',', array_fill(0, count($rChunk), '(?,?,?,?,?,?,?)')) . ';', ...$rArgs);
 		}
 
+		self::writeStreamCache($rStreamId, $rSource, $rChannel);
+
 		return count($rRows);
+	}
+
+	/**
+	 * The per-stream EPG cache the portal, the player API and Enigma2 read
+	 * (EPG_PATH stream_<id>, as `cron:epg` writes it), refreshed now for this
+	 * channel: without it a rebuilt or restarted channel shows the old
+	 * schedule until the next EPG run. Only when the channel uses its own
+	 * created_<id> programme; XMLTV files still follow at the next `cron:epg`.
+	 */
+	private static function writeStreamCache(int $rStreamId, int $rSource, string $rChannel): void {
+		if (!defined('EPG_PATH') || !is_dir(EPG_PATH)) {
+			return;
+		}
+		$db = self::db();
+		$db->query('SELECT `epg_id`, `channel_id` FROM `streams` WHERE `id` = ?;', $rStreamId);
+		$rLink = $db->get_row();
+		if (!$rLink || (int) $rLink['epg_id'] !== $rSource || (string) $rLink['channel_id'] !== $rChannel) {
+			return;
+		}
+		$db->query('SELECT * FROM `epg_data` WHERE `epg_id` = ? AND `channel_id` = ? ORDER BY `start` ASC;', $rSource, $rChannel);
+		$rData = [];
+		$rSeen = [];
+		foreach ($db->get_rows() ?: [] as $rProg) {
+			if (!isset($rSeen[$rProg['start']])) {
+				$rSeen[$rProg['start']] = true;
+				$rData[] = $rProg;
+			}
+		}
+		$rFile = EPG_PATH . 'stream_' . $rStreamId;
+		if ($rData === []) {
+			@unlink($rFile);
+			return;
+		}
+		if (!function_exists('igbinary_serialize')) {
+			return;
+		}
+		// Beside the name, then renamed: a reader never meets half a file.
+		if (@file_put_contents($rFile . '.tmp', igbinary_serialize($rData)) !== false) {
+			@rename($rFile . '.tmp', $rFile);
+		}
 	}
 }

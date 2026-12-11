@@ -203,6 +203,7 @@ $rPlayoutCards = !$rIsEdit || !array_key_exists('bumpers', (array) $rProperties)
                         <button type="button" class="btn btn-label-secondary btn-sm" data-sort="review" data-op="up"><i class="icon-base ti tabler-chevron-up"></i></button>
                         <button type="button" class="btn btn-label-secondary btn-sm" data-sort="review" data-op="down"><i class="icon-base ti tabler-chevron-down"></i></button>
                         <button type="button" class="btn btn-label-info btn-sm" data-sort="review" data-op="atoz"><?= $language::get('a_to_z'); ?></button>
+                        <button type="button" class="btn btn-label-info btn-sm" data-sort="review" data-op="shuffle"><i class="icon-base ti tabler-arrows-shuffle me-1"></i><?= $language::get('shuffle'); ?></button>
                     </div>
                     <select multiple id="review_sort" name="review_sort" class="form-select" size="15">
                         <?php foreach ($rReviewSources as $rSource): ?>
@@ -224,6 +225,7 @@ $rPlayoutCards = !$rIsEdit || !array_key_exists('bumpers', (array) $rProperties)
                         <button type="button" class="btn btn-label-secondary btn-sm" data-sort="videos" data-op="down"><i class="icon-base ti tabler-chevron-down"></i></button>
                         <button type="button" class="btn btn-label-warning btn-sm" data-sort="videos" data-op="remove"><i class="icon-base ti tabler-x"></i></button>
                         <button type="button" class="btn btn-label-info btn-sm" data-sort="videos" data-op="atoz"><?= $language::get('a_to_z'); ?></button>
+                        <button type="button" class="btn btn-label-info btn-sm" data-sort="videos" data-op="shuffle"><i class="icon-base ti tabler-arrows-shuffle me-1"></i><?= $language::get('shuffle'); ?></button>
                     </div>
                     <select multiple id="videos_sort" name="videos_sort" class="form-select" size="15">
                         <?php foreach ($rVideoSources as $rSource): ?>
@@ -422,6 +424,17 @@ LayoutRenderer::renderFooter('admin');
                 var sel = $('#' + btn.dataset.sort + '_sort'),
                     op = btn.dataset.op,
                     opts = sel.find('option:selected');
+                if (op === 'shuffle') {
+                    // Fisher-Yates over the whole list, selected or not
+                    var all = sel.find('option').remove().get();
+                    for (var i = all.length - 1; i > 0; i--) {
+                        var j = Math.floor(Math.random() * (i + 1)), t = all[i];
+                        all[i] = all[j];
+                        all[j] = t;
+                    }
+                    sel.append(all);
+                    return;
+                }
                 if (op === 'atoz') {
                     sel.append(sel.find('option').remove().sort(function(a, b) {
                         var at = $(a).text().toUpperCase().split('/').pop(),
