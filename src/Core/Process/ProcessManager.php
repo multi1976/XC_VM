@@ -145,7 +145,7 @@ class ProcessManager {
 			return false;
 		}
 
-		$exe = @basename(@readlink('/proc/' . $pid . '/exe'));
+		$exe = self::exeName((string) @readlink('/proc/' . $pid . '/exe'));
 
 		if (strpos($exe, 'php') === 0) {
 			return true;
@@ -173,6 +173,17 @@ class ProcessManager {
 		return self::driverRunsStream($exe, $cmdline, $streamId);
 	}
 
+	/**
+	 * A process's executable name from its /proc/<pid>/exe link. A binary
+	 * replaced while the process runs (an update moved a new file over it)
+	 * reads "<path> (deleted)": the process is the same producer, so the
+	 * marker is dropped, or a module's engine would look gone after every
+	 * update and the monitor would restart all its streams at once. PURE.
+	 */
+	public static function exeName(string $rLink): string {
+		return basename((string) preg_replace('/ \(deleted\)$/', '', $rLink));
+	}
+
 	/** A module's source-driver engine, which the contract makes name the playlist too. PURE. */
 	private static function driverRunsStream(string $exe, string $cmdline, int $streamId): bool {
 		return in_array($exe, SourceDriverRegistry::binaries(), true) && strpos($cmdline, '/' . $streamId . '_.m3u8') !== false;
@@ -190,7 +201,7 @@ class ProcessManager {
 			return null;
 		}
 
-		$exe = @basename(@readlink('/proc/' . $pid . '/exe'));
+		$exe = self::exeName((string) @readlink('/proc/' . $pid . '/exe'));
 
 		if (strpos($exe, 'xc_fanout') === 0) {
 			$cmdline = (string) @file_get_contents('/proc/' . $pid . '/cmdline');

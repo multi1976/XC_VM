@@ -106,6 +106,15 @@ final class SourceDriverRegistryTest extends TestCase {
 		$this->assertFalse(ProcessManager::producerRunsStream('xc_fanout', "xc_fanout\0serve\0/streams/42_.m3u8\0", 42), 'the daemon itself');
 	}
 
+	public function testAnEngineWhoseBinaryWasReplacedStillRunsItsStream(): void {
+		// An update moves a new binary over the running one: /proc/<pid>/exe then
+		// reads "<path> (deleted)". The engine must still count as the producer, or
+		// the monitor restarts every stream it plays at once.
+		$this->assertSame('xcvm-test', ProcessManager::exeName('/home/xc_vm/Modules/x/bin/xcvm-test (deleted)'));
+		$this->assertSame('xcvm-test', ProcessManager::exeName('/home/xc_vm/Modules/x/bin/xcvm-test'));
+		$this->assertTrue(ProcessManager::producerRunsStream(ProcessManager::exeName('/opt/xcvm-test (deleted)'), "/opt/xcvm-test\0-o\0/streams/42_.m3u8\0", 42));
+	}
+
 	private function modulesRoot(): string {
 		$root = sys_get_temp_dir() . '/xcvm-sd-' . bin2hex(random_bytes(4));
 		mkdir($root, 0775, true);
