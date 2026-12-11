@@ -11,7 +11,7 @@ Read-only: no tables of its own, and nothing it shows is changed by opening it.
 | Servers (connections, users, streams, requests/s, traffic, CPU, memory, IO wait, disk, uptime) | core `api?action=stats` | 5 s |
 | Tile lines, traffic chart, peak of the hour | core `api?action=graph_stats` (servers_stats) | 60 s |
 | Needs attention: System | the core's Service Status checks (`DashboardController::statusChecks`), read at most every 50 s | 60 s |
-| Needs attention: Panel | channels down, provider accounts at 90 % of their connections or more, channels restarted 6+ times in 24 h, lines expiring today | 60 s |
+| Needs attention: Panel | channels down, provider accounts at 90 % of their connections or more (Stream Providers, and with Source Health 0.10+ the accounts of the channels' sources: full now, near now, or full at some moment of the last 24 h), channels restarted 6+ times in 24 h, lines expiring today | 60 s |
 | Active lines, Lines next 30 days, trial lines | `lines` (enabled, not expired) | 60 s |
 | Channel health, most restarts | `streams_servers`, `streams_logs` (needs *Save restart logs*) | 60 s |
 | Connections by country | now: open connections (`lines_live` or Redis); 7 days: `lines_activity` (needs *Save closed connections*), read at most every 5 min | 60 s |

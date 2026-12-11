@@ -28,6 +28,8 @@ final class OverviewData {
 	public const RESTART_HIGH = 20;
 	/** A provider account at this share of its connections, or more, is a notice. */
 	public const PROVIDER_NOTICE = 0.9;
+	/** How old a provider's answer may be to count as "now". */
+	public const ACCOUNT_FRESH = 1800;
 	/** Countries listed before the rest are summed as "Other". */
 	public const COUNTRIES = 6;
 	/** Down channels named in the notice. */
@@ -45,6 +47,7 @@ final class OverviewData {
 		$rDown = self::part(static fn (): array => self::downStreams(self::DOWN_NAMED));
 		$rRestarts = self::part(static fn (): ?array => self::restarts($rNow));
 		$rProviders = self::part(static fn (): array => self::providerLoad(self::providerRows()));
+		$rAccounts = self::part(static fn (): array => self::accountLoad(self::accountRows(), $rProviders ?? [], $rNow));
 		$rNames = GeoReference::countryCodes();
 		$rNowCountries = self::part(static fn (): array => self::topCountries(self::countriesNow(), $rNames));
 		$rWeek = self::part(static function () use ($rNow, $rNames): ?array {
@@ -55,7 +58,7 @@ final class OverviewData {
 		return [
 			'time' => $rNow,
 			'system' => $rSystem,
-			'notices' => self::notices($rStreams['down'] ?? 0, $rDown ?? [], $rRestarts['top'] ?? [], $rProviders ?? [], $rLines['today'] ?? 0),
+			'notices' => self::notices($rStreams['down'] ?? 0, $rDown ?? [], $rRestarts['top'] ?? [], $rProviders ?? [], $rLines['today'] ?? 0, $rAccounts ?? []),
 			'lines' => $rLines,
 			'streams' => $rStreams,
 			'restarts' => $rRestarts,
@@ -266,11 +269,65 @@ final class OverviewData {
 			$rActive = (int) ($rData['active_connections'] ?? 0);
 			if ($rMax > 0 && $rActive / $rMax >= self::PROVIDER_NOTICE) {
 				$rName = trim((string) ($rRow['name'] ?? ''));
-				$rOut[] = ['id' => (int) ($rRow['id'] ?? 0), 'name' => $rName !== '' ? $rName : (string) ($rRow['ip'] ?? ''), 'active' => $rActive, 'max' => $rMax];
+				$rOut[] = ['id' => (int) ($rRow['id'] ?? 0), 'name' => $rName !== '' ? $rName : (string) ($rRow['ip'] ?? ''), 'host' => self::host((string) ($rRow['ip'] ?? '')), 'active' => $rActive, 'max' => $rMax];
 			}
 		}
 		usort($rOut, static fn (array $a, array $b): int => $b['active'] / $b['max'] <=> $a['active'] / $a['max']);
 		return $rOut;
+	}
+
+	/**
+	 * The provider accounts Source Health keeps (`source_health_accounts`,
+	 * Source Health 0.10.0+), or none when the module is not installed.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private static function accountRows(): array {
+		if (!class_exists('XcVm\\Module\\SourceHealth\\ProviderAccount')) {
+			return [];
+		}
+		return self::db()->fetchAll('SELECT `account_hash`, `host`, `checked_at`, `api`, `max_conn`, `active_cons`, `peak_active`, `peak_at` FROM `source_health_accounts` WHERE `api` = 1 AND `max_conn` > 0') ?: [];
+	}
+
+	/**
+	 * Provider accounts of the channels' sources near or at their limit: full
+	 * now, at PROVIDER_NOTICE now, or full at some moment of the last 24 hours.
+	 * "Now" is what the provider said within ACCOUNT_FRESH; an account already
+	 * named by a Stream Provider notice is left out.
+	 *
+	 * @param list<array<string, mixed>>            $rRows      source_health_accounts
+	 * @param list<array{host?:string}>             $rProviders the Stream Provider notices
+	 * @return list<array{host:string,active:int,max:int,peak:int,peak_at:int,now:bool}>
+	 */
+	public static function accountLoad(array $rRows, array $rProviders, int $rNow): array {
+		$rNamed = array_flip(array_filter(array_map(static fn (array $p): string => (string) ($p['host'] ?? ''), $rProviders), 'strlen'));
+		$rOut = [];
+		foreach ($rRows as $rRow) {
+			$rMax = (int) ($rRow['max_conn'] ?? 0);
+			$rHost = self::host((string) ($rRow['host'] ?? ''));
+			if ($rMax <= 0 || isset($rNamed[$rHost])) {
+				continue;
+			}
+			$rFresh = $rNow - (int) ($rRow['checked_at'] ?? 0) <= self::ACCOUNT_FRESH;
+			$rActive = (int) ($rRow['active_cons'] ?? 0);
+			$rPeak = (int) ($rRow['peak_active'] ?? 0);
+			$rPeakAt = (int) ($rRow['peak_at'] ?? 0);
+			$rNowNear = $rFresh && $rActive / $rMax >= self::PROVIDER_NOTICE;
+			$rPeakFull = $rPeak >= $rMax && $rPeakAt >= $rNow - 86400;
+			if ($rNowNear || $rPeakFull) {
+				$rOut[] = ['host' => $rHost !== '' ? $rHost : 'unknown host', 'active' => $rActive, 'max' => $rMax, 'peak' => $rPeak, 'peak_at' => $rPeakAt, 'now' => $rNowNear];
+			}
+		}
+		usort($rOut, static fn (array $a, array $b): int => [(int) $b['now'], $b['active'] / $b['max'], $b['peak_at']] <=> [(int) $a['now'], $a['active'] / $a['max'], $a['peak_at']]);
+		return $rOut;
+	}
+
+	/** A host as both tables can compare it: lower case, without scheme or port. */
+	private static function host(string $rHost): string {
+		$rHost = strtolower(trim($rHost));
+		$rHost = (string) preg_replace('~^[a-z][a-z0-9+.-]*://~', '', $rHost);
+		$rHost = explode('/', $rHost, 2)[0];
+		return (string) preg_replace('~:\d+$~', '', $rHost);
 	}
 
 	/**
@@ -281,7 +338,7 @@ final class OverviewData {
 	 * @param list<array{id:int,name:string,active:int,max:int}> $rProviders
 	 * @return list<array{level:string,text:string,url:string}>
 	 */
-	public static function notices(int $rDownCount, array $rDown, array $rRestarts, array $rProviders, int $rExpiringToday): array {
+	public static function notices(int $rDownCount, array $rDown, array $rRestarts, array $rProviders, int $rExpiringToday, array $rAccounts = []): array {
 		$rOut = [];
 		if ($rDownCount > 0) {
 			$rNames = array_map(static fn (array $s): string => $s['name'], $rDown);
@@ -290,6 +347,13 @@ final class OverviewData {
 		}
 		foreach ($rProviders as $rP) {
 			$rOut[] = ['level' => $rP['active'] >= $rP['max'] ? 'high' : 'medium', 'text' => 'Provider ' . $rP['name'] . ' at ' . $rP['active'] . ' of ' . $rP['max'] . ' connections', 'url' => 'providers'];
+		}
+		foreach ($rAccounts as $rA) {
+			$rOut[] = match (true) {
+				$rA['now'] && $rA['active'] >= $rA['max'] => ['level' => 'high', 'text' => 'Provider account ' . $rA['host'] . ' is full: ' . $rA['active'] . ' of ' . $rA['max'] . ' connections', 'url' => 'source_audit?view=accounts'],
+				$rA['now'] => ['level' => 'medium', 'text' => 'Provider account ' . $rA['host'] . ' at ' . $rA['active'] . ' of ' . $rA['max'] . ' connections', 'url' => 'source_audit?view=accounts'],
+				default => ['level' => 'medium', 'text' => 'Provider account ' . $rA['host'] . ' reached its limit (' . $rA['peak'] . ' of ' . $rA['max'] . ') at ' . date('H:i', $rA['peak_at']) . ' in the last 24 h', 'url' => 'source_audit?view=accounts'],
+			};
 		}
 		foreach ($rRestarts as $rS) {
 			if ($rS['count'] >= self::RESTART_NOTICE) {

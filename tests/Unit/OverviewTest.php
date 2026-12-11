@@ -129,9 +129,35 @@ final class OverviewTest extends TestCase {
 			['id' => 4, 'name' => 'unknown', 'ip' => 'd', 'data' => 'not json'],
 		];
 		$this->assertSame([
-			['id' => 3, 'name' => 'full', 'active' => 2, 'max' => 2],
-			['id' => 2, 'name' => 'b.example', 'active' => 96, 'max' => 100],
+			['id' => 3, 'name' => 'full', 'host' => 'c', 'active' => 2, 'max' => 2],
+			['id' => 2, 'name' => 'b.example', 'host' => 'b.example', 'active' => 96, 'max' => 100],
 		], OverviewData::providerLoad($rRows));
+	}
+
+	public function testSourceHealthAccountsFullNowNearNowOrFullInTheLastDay(): void {
+		$rRow = static fn (string $rHost, int $rActive, int $rMax, ?int $rPeak = null, ?int $rPeakAt = null, int $rChecked = self::NOW - 60): array => ['host' => $rHost, 'checked_at' => $rChecked, 'max_conn' => $rMax, 'active_cons' => $rActive, 'peak_active' => $rPeak, 'peak_at' => $rPeakAt];
+		$rRows = [
+			$rRow('quiet.example', 1, 4, 2, self::NOW - 3600),
+			$rRow('peaked.example', 1, 2, 2, self::NOW - 7200),
+			$rRow('old-peak.example', 1, 2, 2, self::NOW - 2 * 86400),
+			$rRow('full.example:8080', 2, 2, 2, self::NOW - 60),
+			$rRow('near.example', 9, 10, 10, self::NOW - 600),
+			$rRow('stale.example', 2, 2, null, null, self::NOW - 7200),
+			$rRow('provider.example', 3, 3, 3, self::NOW - 60),
+		];
+		$rOut = OverviewData::accountLoad($rRows, [['host' => 'provider.example']], self::NOW);
+
+		$this->assertSame(['full.example', 'near.example', 'peaked.example'], array_column($rOut, 'host'), 'full now, near now, then full in the last day; a stale answer, an old peak and a Stream Provider already named are left out');
+		$this->assertSame([true, true, false], array_column($rOut, 'now'));
+
+		$rNotices = OverviewData::notices(0, [], [], [], 0, $rOut);
+		$rTexts = array_column($rNotices, 'text');
+		$this->assertSame('Provider account full.example is full: 2 of 2 connections', $rTexts[0]);
+		$this->assertSame('Provider account near.example at 9 of 10 connections', $rTexts[1]);
+		$this->assertStringStartsWith('Provider account peaked.example reached its limit (2 of 2) at ' . date('H:i', self::NOW - 7200), $rTexts[2]);
+		$this->assertSame(['high', 'medium', 'medium'], array_column($rNotices, 'level'));
+		$this->assertSame(['source_audit?view=accounts'], array_values(array_unique(array_column($rNotices, 'url'))));
+		$this->assertSame([], OverviewData::accountLoad([], [], self::NOW));
 	}
 
 	public function testNoticesPutTheUrgentFirst(): void {
