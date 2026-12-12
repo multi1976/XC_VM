@@ -20,7 +20,8 @@ type tsGen struct {
 	burst     float64 // >0: packets are delivered in bursts of this many seconds
 	freezeOn  float64 // >0: every 10 s the video PTS stop advancing for this many seconds
 	bframes   bool
-	stallAt   float64 // >0: nothing arrives for 4 s from here, then it all arrives at once
+	stallAt   float64 // >0: nothing arrives for stallFor s (4 by default) from here, then it all arrives at once
+	stallFor  float64
 	vPTS      int64
 	aPTS      int64
 	frames    int
@@ -119,8 +120,8 @@ func (g *tsGen) feed(t *testing.T, f *clockFix, secs float64, each func(in, out 
 		if g.burst > 0 {
 			at = math.Floor(w/g.burst) * g.burst // everything of a burst arrives at its start
 		}
-		if g.stallAt > 0 && w >= g.stallAt && w < g.stallAt+4 {
-			at = g.stallAt + 4
+		if sf := math.Max(g.stallFor, 4); g.stallAt > 0 && w >= g.stallAt && w < g.stallAt+sf {
+			at = g.stallAt + sf
 		}
 		now = start.Add(time.Duration(at * float64(time.Second)))
 		var pkts [][]byte
@@ -210,6 +211,17 @@ func TestAStallDoesNotStopTheRepairOfAWrongSource(t *testing.T) {
 	g.feed(t, f, 110, func([]byte, []byte, bool, float64) {})
 	if !f.active || f.video.k != 0.5 {
 		t.Fatalf("active=%v factor=%v, want on at 0.5 despite one stall", f.active, f.video.k)
+	}
+}
+
+func TestALongStallInTheWindowDoesNotPanic(t *testing.T) {
+	// 12 s without a packet: the newest sample is older than the last 10 s when
+	// the stream resumes (index out of range in 0.6.0 / fanout 0.15.5-mt1)
+	for _, mode := range []string{"auto", "always"} {
+		for _, at := range []float64{30, 50, 70, 90} {
+			g := &tsGen{vStep: 3600, fps: 50, aStep: 1920, aRate: 46.875, aOffset: -179 * clockTick, stallAt: at, stallFor: 12}
+			g.feed(t, quietFix(mode), 130, func([]byte, []byte, bool, float64) {})
+		}
 	}
 }
 

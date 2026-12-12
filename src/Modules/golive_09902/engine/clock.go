@@ -119,7 +119,7 @@ func (c *clockTrack) sample(w float64, t int64) {
 // pieces, and the clock is steady when at least 75 % of the pieces agree with
 // it within 5 %. A stall or a burst spoils a piece or two, not the measure; a
 // source that freezes again and again has no agreeing rate and is not steady.
-// at is the clock's value at w on that rate, from the last 10 seconds.
+// at is the clock's value at w on that rate, from its last 10 seconds of samples.
 func (c *clockTrack) fit(from, w float64) (rate float64, at int64, steady bool, span float64, ok bool) {
 	var pts []clockSample
 	for _, s := range c.samples {
@@ -152,9 +152,12 @@ func (c *clockTrack) fit(from, w float64) (rate float64, at int64, steady bool, 
 		}
 	}
 	steady = rate > 0 && float64(agree) >= 0.75*float64(len(rates))
+	// the last 10 s of samples, not of the clock: after a stall the newest sample
+	// may be older than that, and an empty list here was an index out of range
 	var icpts []float64
+	lastW := pts[len(pts)-1].w
 	for _, s := range pts {
-		if s.w >= w-10 {
+		if s.w >= lastW-10 {
 			icpts = append(icpts, float64(s.t-pts[0].t)/clockTick-rate*s.w)
 		}
 	}
@@ -206,6 +209,14 @@ func (f *clockFix) reset() {
 // process takes one packet and returns it, rewritten when the repair is on;
 // splice is true on the keyframe where the repair starts (cut the segment there).
 func (f *clockFix) process(p []byte) (out []byte, splice bool) {
+	defer func() {
+		if r := recover(); r != nil { // a bug here must never stop the channel
+			f.logf("clock repair stopped after an internal error: %v", r)
+			f.mode, f.active, f.pending = "off", false, false
+			out, splice = p, false
+		}
+	}()
+
 	if f.mode == "off" {
 		return p, false
 	}
