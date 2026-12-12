@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -41,6 +41,8 @@ type config struct {
 	ReconnectSec int       `json:"reconnect_sec"` // how long a lost source is retried; 0 = exit at once
 	// the channel's other sources, in the order to try them (failover.go); none: as before
 	Failover *failoverConfig `json:"failover"`
+	// clock repair (clock.go): auto (default), off, always
+	ClockRepair string `json:"clock_repair"`
 }
 
 func logf(format string, a ...any) {
@@ -134,6 +136,7 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 		return nil
 	})
 	seg.logf = logf
+	fix := newClockFix(cfg.ClockRepair, logf)
 	seg.initTime = float64(initTime)
 	seg.initCount = max(1, listSize)
 
@@ -163,11 +166,12 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 	}
 	logf("v%s connected (%s), segments of %d s, the first %d of %d s", version, ctype, hlsTime, seg.initCount, initTime)
 	for {
-		lastData, err := session(body, stall, seg, prog, ing)
+		lastData, err := session(body, stall, seg, prog, ing, fix)
 		if !isRetryable(err) || window <= 0 {
 			return err
 		}
 		seg.discontinuity()
+		fix.reset()
 		deadline := lastData.Add(window)
 		// With failover the lost source gets switch_after seconds, not the whole window.
 		retryUntil := deadline
@@ -296,7 +300,7 @@ func snippet(b []byte) string {
 }
 
 // session reads one connection until it fails; it returns when data last arrived.
-func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *progress, ing *ingestWriter) (time.Time, error) {
+func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *progress, ing *ingestWriter, fix *clockFix) (time.Time, error) {
 	defer body.Close()
 	lastData := time.Now()
 	var stalled atomic.Bool
@@ -333,10 +337,17 @@ func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *prog
 			synced = false
 			continue
 		}
-		if ing != nil {
-			ing.write(pkt)
+		out := pkt
+		if fix != nil {
+			var splice bool
+			if out, splice = fix.process(pkt); splice {
+				seg.splice()
+			}
 		}
-		if err := seg.push(pkt); err != nil {
+		if ing != nil {
+			ing.write(out)
+		}
+		if err := seg.push(out); err != nil {
 			return lastData, err // a disk write error is not the source's
 		}
 		prog.add(pktSize, seg.frames, seg.mediaUs)

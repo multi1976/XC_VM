@@ -108,6 +108,41 @@ the channel. A 401, 403, 404, 410 or a page instead of video switches at once.
 No return to the first source yet: the channel comes back to it at its next
 restart (the daily Auto-Restart, for example).
 
+## Clock repair (0.6)
+
+Some providers send video whose timestamps run at the wrong speed (50 frames
+a second stamped 40 ms apart: players show it in slow motion) and audio whose
+timestamps are minutes away from the video's (players drop the sound or never
+sync). It happens with ffmpeg and with golive alike, in every player, because
+both pass the provider's timestamps through. golive 0.6 measures every clock
+(video, each audio track, PCR) against the time the packets actually arrive,
+and repairs a clock that is plainly wrong (`engine/clock.go`):
+
+- **When.** A clock that runs more than 10 % faster or slower than real time on
+  a steady rate for 60 s (the rate is the median of 5-second pieces, and 75 %
+  of them must agree: one stall or burst does not count, a source that keeps
+  freezing is not steady and is left to the segmenter's clock), or audio more
+  than 2 s from the video for 30 s. The first 15 s of a connection (the
+  provider's prebuffer burst) are not measured.
+- **How.** Each wrong clock is scaled to real time, the factor snapped to a
+  ratio of standard rates (25 → 50 fps is ×0.5); audio and PCR start at the
+  video's time. An audio offset under 1 s (the source's own lip sync) is kept.
+  Only the PTS/DTS/PCR bytes change: same packets, nothing re-encoded.
+- **Where.** In the HLS segments and in the stream to the fanout (MPEG-TS),
+  alike. It starts on a video keyframe: the HLS segment is cut there with a
+  discontinuity and the PCR carries the discontinuity flag, so players resync
+  once. It lasts until the connection ends; a reconnect or a source switch
+  measures again.
+- **Log.** One line when it starts, with what was measured, e.g.
+  `clock repair on (video 2.00x real time): video ×0.5; audio 257 ×0.5, -0.36 s
+  from the video`. `GOLIVE_CLOCK_DEBUG=1` in the engine's environment logs the
+  measurement every 5 s.
+- **Per channel:** `console.php golive:clock <stream id> auto|off|always`
+  (table `golive_options`; no row = auto). Off never touches the timestamps;
+  always repairs after 20 s and from 2 % / 1 s. `golive:clock` alone lists the
+  channels not on auto. It applies at the channel's next start. Playout
+  channels are not affected (they make their own timestamps).
+
 ## Update an installed module
 
 ```bash

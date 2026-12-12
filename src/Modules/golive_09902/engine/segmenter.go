@@ -245,3 +245,15 @@ func (s *segmenter) discontinuity() {
 	s.buf = s.buf[:0]
 	s.disc = true
 }
+
+// splice publishes the open segment and starts the next one, marked as a
+// discontinuity, at the next keyframe: the clock repair starts there, and
+// players resync once. The stream state is kept (same source, same PIDs).
+func (s *segmenter) splice() {
+	if s.started && len(s.buf) > len(s.ts.pat)+len(s.ts.pmt) {
+		_ = s.cut(s.duration(s.lastPTS)) // a write error shows again on the next segment
+	}
+	s.started = false
+	s.disc = true
+	s.lagPTS, s.frozen = -1, false // the timestamps' speed changes here
+}

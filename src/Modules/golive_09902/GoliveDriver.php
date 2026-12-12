@@ -219,7 +219,7 @@ final class GoliveDriver implements SourceDriverInterface {
 		$rFetch = array_intersect_key($fetch, array_flip(['user_agent', 'proxy', 'cookie', 'headers']));
 		$rPath = self::configPath($streamId);
 		$rTmp = $rPath . '.' . getmypid() . '.tmp';
-		$rConfig = ['source' => $source, 'fetch' => (object) $rFetch];
+		$rConfig = ['source' => $source, 'fetch' => (object) $rFetch, 'clock_repair' => GoliveClockCommand::mode($streamId)];
 		@unlink(self::statusPath($streamId));
 		if ($failover !== null) {
 			// the other sources carry accounts too: they stay in this 0600 file

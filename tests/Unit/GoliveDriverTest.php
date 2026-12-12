@@ -78,6 +78,7 @@ final class GoliveDriverTest extends TestCase {
 		$rCfg = json_decode(file_get_contents($cfg), true);
 		$this->assertSame('http://prov.example/live/u/p/77.ts', $rCfg['source']);
 		$this->assertSame(['user_agent' => 'Secret-UA', 'headers' => "X-Token: s3cr3t\r\n", 'proxy' => 'http://10.0.0.1:3128'], $rCfg['fetch']);
+		$this->assertSame('auto', $rCfg['clock_repair'], 'clock repair: auto unless the channel is set otherwise');
 
 		$ctx['ingest'] = '/tmp/ingest.sock';
 		$argv = $m->invoke(null, new GoliveDriver(), $ctx);
@@ -203,5 +204,16 @@ PHP);
 			usleep(100000);
 		}
 		return $port;
+	}
+
+	public function testTheClockRepairOfAChannelIsKeptAndAutoIsTheDefault(): void {
+		$rDb = new TestDb();
+		$rDb->exec((string) file_get_contents(glob(dirname(__DIR__, 2) . '/src/Modules/golive_*/database.sql')[0]));
+		\XcVm\Infrastructure\Database\DatabaseFactory::set($rDb);
+		$this->assertSame('auto', \XcVm\Module\Golive\GoliveClockCommand::mode(12));
+		\XcVm\Module\Golive\GoliveClockCommand::set(12, 'off');
+		$this->assertSame('off', \XcVm\Module\Golive\GoliveClockCommand::mode(12));
+		\XcVm\Module\Golive\GoliveClockCommand::set(12, 'auto');
+		$this->assertSame(0, (int) $rDb->fetchValue('SELECT COUNT(*) FROM `golive_options`'), 'auto is the absence of a row');
 	}
 }
