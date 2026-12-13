@@ -265,8 +265,16 @@ if ($rChannelInfo) {
 				$rFirstAlt = STREAMS_PATH . $rStreamID . "_0.m4s";
 				$maxRetries = intval($rSettings["on_demand_wait_time"]) * 10;
 
-				// Use async file monitoring instead of busy-wait loop
-				$foundFile = AsyncFileOperations::awaitAnyFileExists([$rFirstTS, $rFirstAlt], $maxRetries, 100);
+				// TS through the fanout daemon is served from its ring, fed from
+				// the producer's first packets: wait for those, not for the first
+				// HLS segment, which comes a keyframe and hls_init_time later
+				// (a second or more on every cold on-demand start). Legacy
+				// delivery reads the segments, so it still waits for them; so does
+				// a stream the daemon does not know (the probe answers false).
+				$foundFile = !$rLegacy && LicenseGate::fanoutUsable() && FanoutClient::probe(intval($rStreamID), max(1, intval($rSettings["on_demand_wait_time"])) * 1000);
+				if (!$foundFile) {
+					$foundFile = AsyncFileOperations::awaitAnyFileExists([$rFirstTS, $rFirstAlt], $maxRetries, 100);
+				}
 
 				if (!$foundFile) {
 					generateError("WAIT_TIME_EXPIRED");

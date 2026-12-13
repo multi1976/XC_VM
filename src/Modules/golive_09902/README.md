@@ -142,6 +142,33 @@ and repairs a clock that is plainly wrong (`engine/clock.go`):
   always repairs after 20 s and from 2 % / 1 s. `golive:clock` alone lists the
   channels not on auto. It applies at the channel's next start. Playout
   channels are not affected (they make their own timestamps).
+- **Burst guard (0.7).** A source that sends faster than real time (more
+  than 65 frames a second over the window: a catch-up burst, not a wrong
+  clock) is left as it is, logged once: `source sends faster than real time
+  (90 frames/s): not a clock error, left as it is`.
+
+## Looping sources and on-demand start (0.7)
+
+- **Loop detection** (`engine/loop.go`). Some providers, when their own input
+  dies, replay the last minutes or a still picture with fresh timestamps:
+  the channel looks alive and nothing restarts it. golive hashes the start of
+  every video keyframe and, after the first 15 s of a connection, decides
+  every 5 s over the last 60 s: at least 5 repeated keyframes, and more than
+  half of them repeats, is a loop. A live channel (every keyframe new) or a
+  single replayed clip is not.
+- **What it does.** If the channel has another source that is not failed or
+  flapping, golive switches to it (the 0.5 failover) and logs
+  `switch to source N: source looping: 31 of 31 keyframes repeat in 60 s`.
+  With no other source (or all of them looping), it only logs
+  `source looping: ...; no other source to switch to, staying on it`, and
+  `source no longer looping` when new pictures come back. Nothing is cut off.
+- **On-demand start.** For an on-demand channel the panel no longer opens a
+  test connection to the source before starting golive (the engine checks it
+  on its own first connection and fails over at once if it is not MPEG-TS):
+  one connection to the provider instead of two, about a second sooner.
+  Always-on channels keep the check. And when the fanout serves the channel,
+  `live.php` hands the viewer over as soon as the fanout has data, without
+  waiting for the first `_0.ts` segment file.
 
 ## Update an installed module
 

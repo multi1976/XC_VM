@@ -225,6 +225,30 @@ func TestALongStallInTheWindowDoesNotPanic(t *testing.T) {
 	}
 }
 
+func TestASourceSentFasterThanRealTimeIsNotRepaired(t *testing.T) {
+	// right timestamps (25 fps) arriving 200 frames a second: a burst, not a wrong clock
+	g := &tsGen{vStep: 3600, fps: 200, aStep: 1920, aRate: 375}
+	var logs []string
+	f := newClockFix("auto", func(format string, a ...any) { logs = append(logs, format) })
+	g.feed(t, f, 100, func([]byte, []byte, bool, float64) {})
+	if f.active || f.pending {
+		t.Fatal("a fast sender's timestamps were rewritten")
+	}
+	if len(logs) != 1 {
+		t.Fatalf("logged %d times, want once", len(logs))
+	}
+}
+
+func TestA4537LikeClockIsRepaired(t *testing.T) {
+	// 25 frames a second really, each stamped 333 ms after the last (8.33x)
+	g := &tsGen{vStep: 30000, fps: 25, aStep: 16000, aRate: 46.875}
+	f := quietFix("auto")
+	g.feed(t, f, 100, func([]byte, []byte, bool, float64) {})
+	if !f.active || math.Abs(f.video.k-0.12) > 0.005 {
+		t.Fatalf("active=%v factor=%v, want on at about 0.12", f.active, f.video.k)
+	}
+}
+
 func TestACleanSourceIsNeverTouched(t *testing.T) {
 	for name, g := range map[string]*tsGen{
 		"steady":        {vStep: 3600, fps: 25, aStep: 1920, aRate: 46.875, aOffset: -27000, bframes: true},

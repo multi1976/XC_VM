@@ -93,6 +93,35 @@ func newFailover(c *failoverConfig, source string) *failover {
 
 func (f *failover) active() bool { return f != nil && !f.off }
 
+// canSwitch reports whether next() has a source to try: another one in the
+// list that has not failed lately, and switching not stopped for flapping.
+func (f *failover) canSwitch() bool {
+	if !f.active() {
+		return false
+	}
+	now := f.now()
+	recent := 0
+	for _, t := range f.switches {
+		if now.Sub(t) < time.Duration(f.cfg.FlapWindow)*time.Second {
+			recent++
+		}
+	}
+	if recent >= f.cfg.MaxSwitches {
+		return false
+	}
+	f.reload()
+	for _, c := range f.list {
+		if c.URL == "" || c.URL == f.current.URL {
+			continue
+		}
+		if at, ok := f.failed[c.URL]; ok && now.Sub(at) < time.Duration(f.cfg.RetryAfter)*time.Second {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 func (f *failover) switchAfter() time.Duration { return time.Duration(f.cfg.SwitchAfter) * time.Second }
 
 // reload re-reads the list from the file; a file that cannot be read keeps the list as it was.
@@ -189,6 +218,10 @@ func shortReason(err error) string {
 	if errors.As(err, &n) {
 		return "not MPEG-TS"
 	}
+	var l looping
+	if errors.As(err, &l) {
+		return l.msg
+	}
 	return redactErr(err)
 }
 
@@ -220,5 +253,6 @@ func hardFailure(err error) bool {
 		}
 	}
 	var n notTS
-	return errors.As(err, &n)
+	var l looping
+	return errors.As(err, &n) || errors.As(err, &l)
 }

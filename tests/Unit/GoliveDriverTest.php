@@ -216,4 +216,15 @@ PHP);
 		\XcVm\Module\Golive\GoliveClockCommand::set(12, 'auto');
 		$this->assertSame(0, (int) $rDb->fetchValue('SELECT COUNT(*) FROM `golive_options`'), 'auto is the absence of a row');
 	}
+
+	public function testAnOnDemandStartIsNotProbedFirst(): void {
+		defined('SERVER_ID') || define('SERVER_ID', 1);
+		$rDb = new TestDb();
+		$rDb->exec(\XcVm\Tests\Support\InstallSchema::table('streams_servers'));
+		\XcVm\Infrastructure\Database\DatabaseFactory::set($rDb);
+		$rDb->query('INSERT INTO `streams_servers` (`stream_id`, `server_id`, `on_demand`) VALUES (77, ?, 1), (78, ?, 0)', SERVER_ID, SERVER_ID);
+		$d = new GoliveDriver();
+		$this->assertTrue($d->available(77, 'golive://127.0.0.1:1/live.ts'), 'on demand: the engine checks the source itself, no second connection first');
+		$this->assertFalse($d->available(78, 'golive://127.0.0.1:1/live.ts'), 'always on: still probed');
+	}
 }

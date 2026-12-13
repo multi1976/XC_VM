@@ -5,6 +5,7 @@ namespace XcVm\Module\Golive;
 use XcVm\Core\Module\SourceDriverInterface;
 use XcVm\Domain\Stream\PlayoutPrep;
 use XcVm\Domain\Stream\StreamSource;
+use XcVm\Infrastructure\Database\DatabaseAware;
 use XcVm\Streaming\Health\ProcessChecker;
 
 /**
@@ -26,6 +27,8 @@ use XcVm\Streaming\Health\ProcessChecker;
  * <epoch> says the channel is. Core picks this source itself.
  */
 final class GoliveDriver implements SourceDriverInterface {
+	use DatabaseAware;
+
 	public const BINARY = 'xcvm-golive';
 	private const SCHEMES = ['golive' => 'http', 'golives' => 'https'];
 
@@ -82,6 +85,14 @@ final class GoliveDriver implements SourceDriverInterface {
 		if ($rUpstream === null || !is_executable(self::binaryPath())) {
 			return false;
 		}
+		// An on-demand channel starts while a viewer waits: the engine checks
+		// the source itself on its first connection (an answer that is not
+		// MPEG-TS ends it at once, and the panel or the engine's own failover
+		// goes on to the next source), so a probe here would only cost a second
+		// and a second connection to the provider, which some refuse.
+		if (self::onDemand($streamId)) {
+			return true;
+		}
 		$rFetch = self::lastFetch($streamId);
 		if (self::looksLikeTs($rUpstream, $rFetch)) {
 			return true;
@@ -91,6 +102,15 @@ final class GoliveDriver implements SourceDriverInterface {
 		// the stop_failures failed starts.
 		sleep(1);
 		return self::looksLikeTs($rUpstream, $rFetch);
+	}
+
+	/** Whether the channel is on demand on this server (started by its first viewer). */
+	private static function onDemand(int $streamId): bool {
+		try {
+			return (bool) self::db()->fetchValue('SELECT `on_demand` FROM `streams_servers` WHERE `stream_id` = ? AND `server_id` = ?', $streamId, defined('SERVER_ID') ? SERVER_ID : 0);
+		} catch (\Throwable) {
+			return false;
+		}
 	}
 
 	/** Whether `console.php created` is building the channel now (its .create pid lives). */

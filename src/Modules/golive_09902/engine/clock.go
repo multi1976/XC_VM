@@ -50,6 +50,7 @@ const (
 	clockPiece      = 5.0  // seconds per piece the rate is measured on
 	clockPCRLead    = 0.7  // seconds the PCR runs behind the video when the source's own lead is unusable
 	clockEvery      = 5.0  // seconds between decisions
+	clockMaxFPS     = 65.0 // more frames than this per real second: sent too fast, not stamped wrong
 )
 
 var clockDebug = os.Getenv("GOLIVE_CLOCK_DEBUG") != ""
@@ -57,6 +58,7 @@ var clockDebug = os.Getenv("GOLIVE_CLOCK_DEBUG") != ""
 type clockSample struct {
 	w float64 // seconds since the connection started
 	t int64   // unwrapped ticks
+	n int64   // frames (PES starts) seen on the track so far
 }
 
 // clockTrack follows one clock: its unwrapped timeline, recent samples, and,
@@ -66,6 +68,7 @@ type clockTrack struct {
 	have    bool
 	raw     int64 // last raw value (33-bit)
 	ext     int64 // the same, unwrapped
+	count   int64 // PES starts seen
 	samples []clockSample
 	lastW   float64
 	k       float64
@@ -102,7 +105,7 @@ func (c *clockTrack) sample(w float64, t int64) {
 	if len(c.samples) > 0 && w-c.lastW < 0.2 {
 		return
 	}
-	c.samples = append(c.samples, clockSample{w, t})
+	c.samples = append(c.samples, clockSample{w, t, c.count})
 	c.lastW = w
 	// keep 90 s
 	cut := 0
@@ -166,6 +169,25 @@ func (c *clockTrack) fit(from, w float64) (rate float64, at int64, steady bool, 
 	return rate, pts[0].t + int64(math.Round((icpt+rate*w)*clockTick)), steady, span, true
 }
 
+// perSecond is how many PES (frames, for video) arrived per real second since from.
+func (c *clockTrack) perSecond(from float64) float64 {
+	var first *clockSample
+	for i := range c.samples {
+		if c.samples[i].w >= from {
+			first = &c.samples[i]
+			break
+		}
+	}
+	if first == nil {
+		return 0
+	}
+	last := c.samples[len(c.samples)-1]
+	if last.w-first.w < 1 {
+		return 0
+	}
+	return float64(last.n-first.n) / (last.w - first.w)
+}
+
 func (c *clockTrack) out(t int64) int64 {
 	return c.outA + int64(math.Round(float64(t-c.srcA)*c.k))
 }
@@ -182,12 +204,13 @@ type clockFix struct {
 	pcrPID int
 	audio  map[int]*clockTrack
 
-	nextCheck float64
-	offSince  float64 // since when the audio has been off, -1 not
-	pending   bool    // decided: starts at the next video keyframe
-	active    bool
-	flagPCR   bool // the next PCR carries the discontinuity flag
-	why       string
+	nextCheck   float64
+	offSince    float64 // since when the audio has been off, -1 not
+	pending     bool    // decided: starts at the next video keyframe
+	active      bool
+	flagPCR     bool // the next PCR carries the discontinuity flag
+	burstLogged bool
+	why         string
 }
 
 func newClockFix(mode string, logf func(string, ...any)) *clockFix {
@@ -259,6 +282,7 @@ func (f *clockFix) process(p []byte) (out []byte, splice bool) {
 				ref = dts
 			}
 			e := tr.unwrap(ref, true)
+			tr.count++
 			tr.sample(w, e)
 			keyStart = tr == &f.video && isKeyframe(p, f.ts.videoType)
 		}
@@ -296,6 +320,18 @@ func (f *clockFix) decide(w float64) {
 	}
 	var reasons []string
 	videoWrong := math.Abs(vr-1) > rateLim
+	// A source whose frames arrive far faster than any real frame rate is sent
+	// faster than real time (a burst, a file without pacing), not stamped wrong:
+	// its timestamps are right and are left alone, audio speed included.
+	burst := false
+	if fps := f.video.perSecond(from); fps > clockMaxFPS {
+		burst = true
+		videoWrong = false
+		if !f.burstLogged {
+			f.burstLogged = true
+			f.logf("source sends faster than real time (%.0f frames/s): not a clock error, left as it is", fps)
+		}
+	}
 	if videoWrong {
 		reasons = append(reasons, fmt.Sprintf("video %.2fx real time", vr))
 	}
@@ -308,7 +344,7 @@ func (f *clockFix) decide(w float64) {
 		if !aok || aspan < win-2 || !asteady {
 			continue
 		}
-		if math.Abs(ar-1) > rateLim {
+		if math.Abs(ar-1) > rateLim && !burst {
 			audioWrong = true
 			reasons = append(reasons, fmt.Sprintf("%s %.2fx real time", a.name, ar))
 		}

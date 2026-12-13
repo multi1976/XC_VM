@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.6.1"
+const version = "0.7.0"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -137,6 +137,7 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 	})
 	seg.logf = logf
 	fix := newClockFix(cfg.ClockRepair, logf)
+	lw := newLoopWatch()
 	seg.initTime = float64(initTime)
 	seg.initCount = max(1, listSize)
 
@@ -166,12 +167,13 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 	}
 	logf("v%s connected (%s), segments of %d s, the first %d of %d s", version, ctype, hlsTime, seg.initCount, initTime)
 	for {
-		lastData, err := session(body, stall, seg, prog, ing, fix)
+		lastData, err := session(body, stall, seg, prog, ing, fix, lw, fo.canSwitch)
 		if !isRetryable(err) || window <= 0 {
 			return err
 		}
 		seg.discontinuity()
 		fix.reset()
+		lw.reset()
 		deadline := lastData.Add(window)
 		// With failover the lost source gets switch_after seconds, not the whole window.
 		retryUntil := deadline
@@ -300,7 +302,7 @@ func snippet(b []byte) string {
 }
 
 // session reads one connection until it fails; it returns when data last arrived.
-func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *progress, ing *ingestWriter, fix *clockFix) (time.Time, error) {
+func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *progress, ing *ingestWriter, fix *clockFix, lw *loopWatch, canSwitch func() bool) (time.Time, error) {
 	defer body.Close()
 	lastData := time.Now()
 	var stalled atomic.Bool
@@ -336,6 +338,16 @@ func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *prog
 		if pkt[0] != 0x47 {
 			synced = false
 			continue
+		}
+		if lw != nil {
+			if msg, ended := lw.process(pkt); msg != "" {
+				if canSwitch != nil && canSwitch() {
+					return lastData, retryable{looping{msg}}
+				}
+				logf("%s; no other source to switch to, staying on it", msg)
+			} else if ended {
+				logf("source no longer looping")
+			}
 		}
 		out := pkt
 		if fix != nil {
