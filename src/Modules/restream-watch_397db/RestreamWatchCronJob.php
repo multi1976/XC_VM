@@ -10,7 +10,8 @@ use XcVm\Infrastructure\Database\DatabaseAware;
 /**
  * `cron:restream_watch` — every minute, MAIN only: the new refusals of the
  * protected restreamer lines, and what to do with their new addresses
- * (RestreamWatchService::run). Runs as xc_vm.
+ * (RestreamWatchService::run); then the other lines' alerts: restream tools,
+ * resale, hidden restreamers (RestreamWatchOthers::run). Runs as xc_vm.
  */
 class RestreamWatchCronJob implements CommandInterface {
 	use CronTrait;
@@ -36,7 +37,13 @@ class RestreamWatchCronJob implements CommandInterface {
 			return 0;
 		}
 		$this->initCron('XC_VM[restream watch]');
-		$rOut = RestreamWatchService::run(time());
+		$rNow = time();
+		$rOut = RestreamWatchService::run($rNow);
+		try {
+			$rOut += RestreamWatchOthers::run($rNow, RestreamWatchService::config());
+		} catch (\Throwable $e) {
+			error_log('restream-watch other lines: ' . $e->getMessage()); // before 0.2.0 is migrated the tables are not there
+		}
 		if (array_sum($rOut) > 0) {
 			echo json_encode($rOut) . "\n";
 		}

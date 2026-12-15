@@ -23,6 +23,9 @@ final class RestreamWatchPage {
 
 	public const LEVELS = ['red' => 'bg-label-danger', 'warn' => 'bg-label-warning', 'info' => 'bg-label-secondary'];
 
+	/** Notifications about the other lines (0.2): their line opens the line's page. */
+	public const OTHER_KINDS = ['hidden', 'resale', 'tool'];
+
 	public static function render(int $rUserID, string $rView, int $rNow, bool $rCanEdit): string {
 		$rTabs = '<ul class="nav nav-pills mb-3">';
 		foreach (['' => 'Restreamer lines', 'events' => 'Notifications', 'settings' => 'Settings'] as $rKey => $rLabel) {
@@ -160,9 +163,9 @@ final class RestreamWatchPage {
 		}
 		$rHtml .= '<div class="table-responsive"><table class="table table-sm"><thead><tr><th>Time</th>' . ($rAll ? '<th>Line</th>' : '') . '<th>What</th><th>Addresses</th><th>Details</th></tr></thead><tbody>';
 		foreach ($rEvents as $rEvent) {
-			$rWhat = ['added' => 'New address added', 'burst' => 'New addresses blocked', 'held' => 'Player refused', 'abandoned' => 'Tried and gave up', 'expired' => 'Unused addresses taken off', 'allowed' => 'Let in', 'removed' => 'Taken off', 'enabled' => 'Protection on', 'disabled' => 'Protection off'][$rEvent['kind']] ?? $rEvent['kind'];
+			$rWhat = ['hidden' => 'Hidden restreamer', 'resale' => 'Resale', 'tool' => 'Restream tool', 'added' => 'New address added', 'burst' => 'New addresses blocked', 'held' => 'Player refused', 'abandoned' => 'Tried and gave up', 'expired' => 'Unused addresses taken off', 'allowed' => 'Let in', 'removed' => 'Taken off', 'enabled' => 'Protection on', 'disabled' => 'Protection off'][$rEvent['kind']] ?? $rEvent['kind'];
 			$rHtml .= '<tr' . (!(int) $rEvent['seen'] && $rEvent['level'] !== 'info' ? ' class="fw-semibold"' : '') . '><td class="text-nowrap">' . self::when((int) $rEvent['time']) . '</td>'
-				. ($rAll ? '<td><a href="./restream_watch?id=' . (int) $rEvent['user_id'] . '">' . $h($rEvent['username'] ?? ('#' . $rEvent['user_id'])) . '</a></td>' : '')
+				. ($rAll ? '<td><a href="./' . (in_array($rEvent['kind'], self::OTHER_KINDS, true) ? 'line' : 'restream_watch') . '?id=' . (int) $rEvent['user_id'] . '">' . $h($rEvent['username'] ?? ('#' . $rEvent['user_id'])) . '</a></td>' : '')
 				. '<td><span class="badge ' . (self::LEVELS[$rEvent['level']] ?? 'bg-label-secondary') . '">' . $h($rWhat) . '</span></td>'
 				. '<td>' . $h($rEvent['ips']) . '</td><td><small>' . $h($rEvent['detail']) . '</small></td></tr>';
 		}
@@ -185,6 +188,20 @@ final class RestreamWatchPage {
 		}
 		$rHtml .= '<div class="mb-2"><label class="form-label">Restream tools (user agents, part of the name, comma-separated). An address from anything else is a player and is never added by itself.</label>'
 			. '<textarea class="form-control form-control-sm" rows="3" name="tools"' . ($rCanEdit ? '' : ' disabled') . '>' . $h($rConfig['tools']) . '</textarea></div>';
+		$rHtml .= '<h6 class="mt-4">Other lines (notifications only, nothing is refused)</h6>';
+		$rOthers = [
+			'watch_others' => 'Watch the other lines (1 = on, 0 = off)',
+			'resale_window_minutes' => 'Resale: within (minutes)',
+			'resale_extra_ips' => 'Resale: more addresses than the line\'s connections plus',
+			'resale_countries' => 'Resale: or this many countries',
+			'probe' => 'Hidden restreamers: ask the addresses once a day whether they run a panel (1 = on, 0 = off)',
+			'probe_per_run' => 'Addresses asked per minute',
+		];
+		foreach ($rOthers as $rKey => $rLabel) {
+			$rHtml .= '<div class="mb-2 row"><label class="col-8 col-form-label">' . $h($rLabel) . '</label><div class="col-4"><input type="number" class="form-control form-control-sm" name="' . $rKey . '" value="' . (int) $rConfig[$rKey] . '"' . ($rCanEdit ? '' : ' disabled') . '></div></div>';
+		}
+		$rHtml .= '<div class="mb-2"><label class="form-label">Ports asked (comma-separated, at most 10): <code>/player_api.php</code> without an account; an Xtream-style panel answers it even so.</label>'
+			. '<input type="text" class="form-control form-control-sm" name="probe_ports" value="' . $h($rConfig['probe_ports']) . '"' . ($rCanEdit ? '' : ' disabled') . '></div>';
 		if ($rCanEdit) {
 			$rHtml .= '<button type="submit" class="btn btn-primary">Save</button>';
 		}

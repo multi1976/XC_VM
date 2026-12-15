@@ -48,6 +48,29 @@ Admin only (Lines → Restream Watch). Resellers do not see it.
 Every value (attempts, minutes, the hour, the first hours, the 30 days, the
 list of restream tools) is under **Settings** on the page.
 
+## The other lines (0.2): notifications only
+
+Lines that are not restreamer lines are never refused or changed by the
+module; it only tells the administrator (Notifications tab, and Overview).
+Every minute the open connections are noted per line and address
+(`restream_watch_seen`, kept a day; with or without Redis, and without
+*Save closed connections*). From them:
+
+| What | When | Notification |
+| --- | --- | --- |
+| Restream tool | A normal line used by a restream tool (the same list of user agents: ffmpeg, panels...) | Yellow "Restream tool", once per line and address a week |
+| Resale | Within `resale_window_minutes` (60), more addresses than the line's connections plus `resale_extra_ips` (2), or `resale_countries` (2) countries or more | Yellow "Resale", once per line a day |
+| Hidden restreamer | The line is watched from an address that runs an Xtream-style panel | Red "Hidden restreamer", once per line and address a week |
+
+To find hidden restreamers each address seen is asked once a day, a few per
+minute (`probe_per_run`, 10), on a few ports (`probe_ports`: 80, 8080, 25461,
+8000, 8880, 2082, 2095) for `/player_api.php` without an account: XC_VM, XUI
+and Xtream UI answer it with their `user_info` / `server_info` JSON even
+then. 2 s to connect, 4 s at most, all at once. Private addresses and the
+panel's own servers are never asked. The answers are kept in
+`restream_watch_hosts`. `probe` = 0 turns the asking off (the user agent
+check stays), `watch_others` = 0 turns this whole part off.
+
 ## Core change
 
 `auth.php` and `RtmpViewerAuth` log a restreamer line's `IP_BAN` refusal even
@@ -67,7 +90,10 @@ module, which does it.
 `restream_watch_lines` (protected lines, with the list they had),
 `restream_watch_ips` (every address the module knows: state, source,
 attempts, program, ISP), `restream_watch_events` (notifications, kept 90
-days), `restream_watch_settings` (settings and the `lines_logs` cursor).
+days), `restream_watch_settings` (settings and the `lines_logs` cursor),
+`restream_watch_seen` (the other lines' addresses of the last day) and
+`restream_watch_hosts` (what answered at each address asked, kept to ask
+again a day later).
 
 ## Overview
 

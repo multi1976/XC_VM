@@ -30,6 +30,14 @@ final class RestreamWatchRules {
 		'learn_hours' => 24,
 		'expire_days' => 30,
 		'tools' => 'Lavf, FFmpeg, libav, XC_VM, Xtream, xui, tvheadend, Threadfin, xTeVe, Dispatcharr, GStreamer, Go-http-client, curl, Wget, python, Java/',
+		// the other lines (0.2): alerts only, nothing is ever refused
+		'watch_others' => 1,
+		'probe' => 1,
+		'probe_ports' => '80, 8080, 25461, 8000, 8880, 2082, 2095',
+		'probe_per_run' => 10,
+		'resale_extra_ips' => 2,
+		'resale_countries' => 2,
+		'resale_window_minutes' => 60,
 	];
 
 	/** States of an address row. */
@@ -54,13 +62,19 @@ final class RestreamWatchRules {
 	 */
 	public static function config(array $rStored): array {
 		$rOut = self::DEFAULTS;
-		foreach (['attempts' => [1, 100], 'minutes' => [0, 120], 'window_minutes' => [5, 1440], 'abandon_minutes' => [5, 1440], 'learn_hours' => [0, 168], 'expire_days' => [1, 365]] as $rKey => [$rMin, $rMax]) {
+		foreach (['attempts' => [1, 100], 'minutes' => [0, 120], 'window_minutes' => [5, 1440], 'abandon_minutes' => [5, 1440], 'learn_hours' => [0, 168], 'expire_days' => [1, 365], 'watch_others' => [0, 1], 'probe' => [0, 1], 'probe_per_run' => [1, 50], 'resale_extra_ips' => [0, 50], 'resale_countries' => [2, 10], 'resale_window_minutes' => [10, 1440]] as $rKey => [$rMin, $rMax]) {
 			if (isset($rStored[$rKey]) && is_numeric($rStored[$rKey])) {
 				$rOut[$rKey] = max($rMin, min($rMax, (int) $rStored[$rKey]));
 			}
 		}
 		if (isset($rStored['tools']) && trim((string) $rStored['tools']) !== '') {
 			$rOut['tools'] = implode(', ', self::tools((string) $rStored['tools']));
+		}
+		if (isset($rStored['probe_ports'])) {
+			$rPorts = self::ports((string) $rStored['probe_ports']);
+			if ($rPorts !== []) {
+				$rOut['probe_ports'] = implode(', ', $rPorts);
+			}
 		}
 		return $rOut;
 	}
@@ -82,6 +96,65 @@ final class RestreamWatchRules {
 			}
 		}
 		return false;
+	}
+
+	/** @return list<int> the TCP ports in a list, at most 10 */
+	public static function ports(string $rList): array {
+		$rOut = [];
+		foreach (preg_split('/[\s,]+/', $rList) ?: [] as $rPort) {
+			if (ctype_digit($rPort) && (int) $rPort >= 1 && (int) $rPort <= 65535) {
+				$rOut[] = (int) $rPort;
+			}
+		}
+		return array_slice(array_values(array_unique($rOut)), 0, 10);
+	}
+
+	/**
+	 * Resale (a normal line watched from too many places): more addresses than
+	 * the line's connections plus `resale_extra_ips`, or `resale_countries` or
+	 * more countries, within the window. Null when it is not.
+	 *
+	 * @param list<array{ip: string, country: string, last_seen: int}> $rSeen the line's addresses
+	 * @return array{ips: list<string>, countries: list<string>}|null
+	 */
+	public static function resale(array $rSeen, int $rMaxConnections, int $rNow, array $rConfig): ?array {
+		$rFrom = $rNow - (int) $rConfig['resale_window_minutes'] * 60;
+		$rIPs = $rCountries = [];
+		foreach ($rSeen as $rRow) {
+			if ((int) $rRow['last_seen'] < $rFrom) {
+				continue;
+			}
+			$rIPs[(string) $rRow['ip']] = true;
+			if ((string) $rRow['country'] !== '') {
+				$rCountries[strtoupper((string) $rRow['country'])] = true;
+			}
+		}
+		$rTooMany = count($rIPs) > max(1, $rMaxConnections) + (int) $rConfig['resale_extra_ips'];
+		$rAbroad = count($rCountries) >= (int) $rConfig['resale_countries'];
+		if (!$rTooMany && !$rAbroad) {
+			return null;
+		}
+		ksort($rCountries);
+		return ['ips' => array_keys($rIPs), 'countries' => array_keys($rCountries)];
+	}
+
+	/**
+	 * What answered at an address, from the body of `/player_api.php` (no
+	 * account): an Xtream Codes style panel (XC_VM, XUI, Xtream UI...) answers
+	 * with its `user_info` / `server_info` JSON even without a login. '' when
+	 * the answer is not one.
+	 */
+	public static function panelAnswer(string $rBody): string {
+		$rJson = json_decode($rBody, true);
+		if (is_array($rJson) && (array_key_exists('user_info', $rJson) || array_key_exists('server_info', $rJson))) {
+			return 'Xtream Codes API';
+		}
+		return '';
+	}
+
+	/** An address worth probing: public, not one of the panel's own servers. */
+	public static function probeable(string $rIP, array $rOwn): bool {
+		return filter_var($rIP, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false && !in_array($rIP, $rOwn, true);
 	}
 
 	/**
