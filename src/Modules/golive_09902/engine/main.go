@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.7.0"
+const version = "0.7.1"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -43,6 +43,9 @@ type config struct {
 	Failover *failoverConfig `json:"failover"`
 	// clock repair (clock.go): auto (default), off, always
 	ClockRepair string `json:"clock_repair"`
+	// the status file (status.go) and the label of the source golive starts with
+	Status string `json:"status"`
+	Label  string `json:"label"`
 }
 
 func logf(format string, a ...any) {
@@ -153,6 +156,11 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 	// Once data has flowed, a drop is retried here like ffmpeg's -reconnect: the
 	// numbering goes on and the playlist marks a discontinuity, so clients stay.
 	fo := newFailover(cfg.Failover, source)
+	st := fo.status()
+	if st == nil {
+		st = newEngineStatus(cfg.Status, cfg.Label)
+		st.write()
+	}
 	switchWait := min(stall, 8*time.Second) // a source switched to answers fast, or it is skipped
 	body, ctype, err := connect(client, source, cfg.Fetch, stall)
 	if err != nil {
@@ -167,7 +175,7 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 	}
 	logf("v%s connected (%s), segments of %d s, the first %d of %d s", version, ctype, hlsTime, seg.initCount, initTime)
 	for {
-		lastData, err := session(body, stall, seg, prog, ing, fix, lw, fo.canSwitch)
+		lastData, err := session(body, stall, seg, prog, ing, fix, lw, st, fo.canSwitch)
 		if !isRetryable(err) || window <= 0 {
 			return err
 		}
@@ -302,7 +310,7 @@ func snippet(b []byte) string {
 }
 
 // session reads one connection until it fails; it returns when data last arrived.
-func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *progress, ing *ingestWriter, fix *clockFix, lw *loopWatch, canSwitch func() bool) (time.Time, error) {
+func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *progress, ing *ingestWriter, fix *clockFix, lw *loopWatch, st *engineStatus, canSwitch func() bool) (time.Time, error) {
 	defer body.Close()
 	lastData := time.Now()
 	var stalled atomic.Bool
@@ -341,11 +349,13 @@ func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *prog
 		}
 		if lw != nil {
 			if msg, ended := lw.process(pkt); msg != "" {
+				st.loopStart(msg)
 				if canSwitch != nil && canSwitch() {
 					return lastData, retryable{looping{msg}}
 				}
 				logf("%s; no other source to switch to, staying on it", msg)
 			} else if ended {
+				st.loopEnd("")
 				logf("source no longer looping")
 			}
 		}

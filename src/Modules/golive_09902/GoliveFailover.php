@@ -28,6 +28,19 @@ final class GoliveFailover {
 	/** How old a provider's answer about its connections may be to skip a full account. */
 	public const ACCOUNT_FRESH = 1800;
 
+	/** "source N": where the URL sits in the channel's list (the panel's numbering), for the status file. */
+	public static function labelFor(int $rStreamId, string $rUrl): string {
+		try {
+			$db = self::db();
+			$db->query('SELECT `stream_source` FROM `streams` WHERE `id` = ?;', $rStreamId);
+			$rSources = json_decode((string) ($db->get_row()['stream_source'] ?? ''), true);
+		} catch (\Throwable) {
+			return '';
+		}
+		$rPos = is_array($rSources) ? array_search(trim($rUrl), array_map(static fn ($s): string => trim((string) $s), $rSources), true) : false;
+		return $rPos === false ? '' : 'source ' . ($rPos + 1);
+	}
+
 	/**
 	 * The failover config for the engine, or null when there is nothing to switch to.
 	 *

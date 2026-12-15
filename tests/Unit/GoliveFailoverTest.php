@@ -43,6 +43,7 @@ namespace {
 			require_once dirname(__DIR__, 2) . '/src/Modules/golive_09902/GoliveDriver.php';
 			require_once dirname(__DIR__, 2) . '/src/Modules/golive_09902/GoliveFailover.php';
 			require_once dirname(__DIR__, 2) . '/src/Modules/golive_09902/GoliveStatusCronJob.php';
+			require_once dirname(__DIR__, 2) . '/src/Modules/golive_09902/GoliveLoops.php';
 		}
 
 		private static function row(int $rPos, ?int $rScore, string $rV = 'h264', int $rW = 1920, int $rH = 1080, string $rA = 'aac', int $rExcluded = 0): array {
@@ -132,6 +133,38 @@ namespace {
 			$this->assertSame('golive://c.example/1.ts', $rDb->pdo->query('SELECT `current_source` FROM `streams_servers` WHERE `stream_id` = 5')->fetchColumn());
 			$this->assertSame('source 1 -> source 3 (HTTP 404)', \XcVm\Module\Golive\GoliveStatusCronJob::line($rStatus['last']));
 			@unlink($rSeen);
+		}
+
+		public function testALoopIsLoggedWhenItStartsAndWhenItIsOver(): void {
+			$C = \XcVm\Module\Golive\GoliveStatusCronJob::class;
+			$rOpen = ['since' => self::NOW, 'source' => 'source 1', 'msg' => '7 of 7 keyframes repeat in 60 s'];
+			$this->assertSame(['SOURCE_LOOP' => 'source 1: 7 of 7 keyframes repeat in 60 s; no other source, stayed on it'], $C::loopLines($rOpen, false, false));
+			$this->assertSame([], $C::loopLines($rOpen, true, false), 'an open loop is logged once');
+			$this->assertSame(['SOURCE_LOOP_END' => 'source 1: new pictures again'], $C::loopLines($rOpen + ['ended' => self::NOW + 600], true, false));
+			$rLeft = $rOpen + ['ended' => self::NOW + 1, 'switched_to' => 'source 3'];
+			$this->assertSame(['SOURCE_LOOP' => 'source 1: 7 of 7 keyframes repeat in 60 s; switched to source 3', 'SOURCE_LOOP_END' => 'source 1: left for source 3'], $C::loopLines($rLeft, false, false), 'found and left within a minute: both lines at once');
+
+			defined('SERVER_ID') || define('SERVER_ID', 1);
+			$rDb = new \TestDb();
+			$rDb->exec(str_replace('IF NOT EXISTS ', '', (string) file_get_contents(dirname(__DIR__, 2) . '/src/Modules/golive_09902/migrations/0.7.1.sql')));
+			\XcVm\Infrastructure\Database\DatabaseFactory::set($rDb);
+			$this->assertSame(1, $C::loop(7, $rOpen, self::NOW + 60));
+			$this->assertSame(0, $C::loop(7, $rOpen, self::NOW + 120), 'logged once');
+			$this->assertSame(1, $C::loop(7, $rOpen + ['ended' => self::NOW + 600], self::NOW + 660));
+			$this->assertSame(0, $C::loop(7, $rOpen + ['ended' => self::NOW + 600], self::NOW + 720));
+			$this->assertSame(1, $C::loop(7, ['since' => self::NOW + 3600] + $rOpen, self::NOW + 3660), 'a new loop on the channel');
+			$rRows = $rDb->pdo->query('SELECT `since`, `source`, `ended` FROM `golive_loops` WHERE `stream_id` = 7 ORDER BY `since`')->fetchAll(\PDO::FETCH_ASSOC);
+			$this->assertSame([['since' => self::NOW, 'source' => 'source 1', 'ended' => self::NOW + 600], ['since' => self::NOW + 3600, 'source' => 'source 1', 'ended' => 0]], array_map(static fn ($r) => array_map(static fn ($v) => is_numeric($v) ? (int) $v : $v, $r), $rRows));
+
+			$C::closeStale(self::NOW + 3660 + 181); // the engine stopped reporting it: it ends when last seen
+			$this->assertSame(self::NOW + 3660, (int) $rDb->pdo->query('SELECT `ended` FROM `golive_loops` WHERE `since` = ' . (self::NOW + 3600))->fetchColumn());
+
+			$rDb->exec(\XcVm\Tests\Support\InstallSchema::table('streams'));
+			$rDb->query('INSERT INTO `streams` (`id`, `type`, `stream_display_name`, `stream_source`) VALUES (7, 1, ?, ?)', 'RTSH Sport', '[]');
+			$C::loop(7, ['since' => self::NOW + 7200] + $rOpen, self::NOW + 7260);
+			$rRecent = \XcVm\Module\Golive\GoliveLoops::recent(self::NOW + 7300, 3650);
+			$this->assertSame([self::NOW + 7200, self::NOW + 3600], array_column($rRecent, 'since'), 'open loops first, then those ended within the window');
+			$this->assertSame('RTSH Sport', $rRecent[0]['name']);
 		}
 	}
 }

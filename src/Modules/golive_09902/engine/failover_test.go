@@ -211,6 +211,9 @@ func TestNoFailoverWithoutOtherSources(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 	if !hardFailure(retryable{httpStatus{410}}) || hardFailure(retryable{httpStatus{503}}) || !hardFailure(retryable{notTS{"page"}}) {
-		t.Fatal("hard failures: 401/403/404/410 and pages only")
+		t.Fatal("hard failures: 401/403/404/407/410 and pages only")
+	}
+	if !hardFailure(retryable{httpStatus{407}}) {
+		t.Fatal("407 (the provider holds the line after closing it) switches at once")
 	}
 }

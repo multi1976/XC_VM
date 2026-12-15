@@ -13,7 +13,9 @@ use XcVm\Infrastructure\Database\DatabaseAware;
  * about their sources (TMP_PATH golive/<id>.status.json, golive 0.5). A
  * switch to another source goes to the stream log (SOURCE_SWITCH, once), and
  * the panel's current source follows the source the engine plays, so Manage
- * Streams shows the right one. Runs as xc_vm.
+ * Streams shows the right one. A loop found on a source (0.7.1) goes to the
+ * stream log too (SOURCE_LOOP when it starts, SOURCE_LOOP_END when it is over),
+ * where Overview finds it. Runs as xc_vm.
  */
 class GoliveStatusCronJob implements CommandInterface {
 	use CronTrait;
@@ -51,10 +53,23 @@ class GoliveStatusCronJob implements CommandInterface {
 				continue;
 			}
 			$rStatus = json_decode((string) @file_get_contents($rFile), true);
-			if (!is_array($rStatus) || (int) ($rStatus['switches'] ?? 0) === 0) {
+			if (!is_array($rStatus)) {
 				continue;
 			}
-			$rLogged += self::one((int) $m[1], $rStatus, $rFile . '.seen');
+			if (is_array($rStatus['loop'] ?? null)) {
+				try {
+					$rLogged += self::loop((int) $m[1], $rStatus['loop'], time());
+				} catch (\Throwable) {
+					// before 0.7.1 the table is not there (module not migrated yet)
+				}
+			}
+			if ((int) ($rStatus['switches'] ?? 0) > 0) {
+				$rLogged += self::one((int) $m[1], $rStatus, $rFile . '.seen');
+			}
+		}
+		try {
+			self::closeStale(time());
+		} catch (\Throwable) {
 		}
 		return $rLogged;
 	}
@@ -73,6 +88,64 @@ class GoliveStatusCronJob implements CommandInterface {
 			self::db()->query('UPDATE `streams_servers` SET `current_source` = ? WHERE `stream_id` = ? AND `server_id` = ? AND (`current_source` IS NULL OR `current_source` <> ?);', $rSource, $rStreamId, (int) SERVER_ID, $rSource);
 		}
 		return $rLogged;
+	}
+
+	/**
+	 * A loop golive found (0.7.1), kept in `golive_loops` for Overview (a row per
+	 * loop: open while `ended` is 0) and logged on the stream: SOURCE_LOOP once
+	 * when it starts, SOURCE_LOOP_END once when it is over (new pictures again, or
+	 * golive left the source). Returns how many lines were logged.
+	 *
+	 * @param array{since?:int, source?:string, msg?:string, switched_to?:string, ended?:int} $rLoop
+	 */
+	public static function loop(int $rStreamId, array $rLoop, int $rNow): int {
+		$rSince = (int) ($rLoop['since'] ?? 0);
+		if ($rSince <= 0) {
+			return 0;
+		}
+		$db = self::db();
+		$rRow = $db->fetchAll('SELECT `ended` FROM `golive_loops` WHERE `stream_id` = ? AND `server_id` = ? AND `since` = ?', $rStreamId, (int) SERVER_ID, $rSince)[0] ?? null;
+		$rLines = self::loopLines($rLoop, $rRow !== null, $rRow !== null && (int) $rRow['ended'] > 0);
+		$db->query(
+			'INSERT INTO `golive_loops` (`stream_id`, `server_id`, `since`, `source`, `msg`, `switched_to`, `ended`, `seen`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+			. ' ON DUPLICATE KEY UPDATE `msg` = VALUES(`msg`), `switched_to` = VALUES(`switched_to`), `ended` = VALUES(`ended`), `seen` = VALUES(`seen`)',
+			$rStreamId, (int) SERVER_ID, $rSince, mb_substr((string) ($rLoop['source'] ?? ''), 0, 32), mb_substr((string) ($rLoop['msg'] ?? ''), 0, 190),
+			mb_substr((string) ($rLoop['switched_to'] ?? ''), 0, 32), (int) ($rLoop['ended'] ?? 0), $rNow
+		);
+		foreach ($rLines as $rAction => $rLine) {
+			StreamProcess::streamLog($rStreamId, (int) SERVER_ID, $rAction, $rLine);
+		}
+		return count($rLines);
+	}
+
+	/**
+	 * Loops still open whose engine no longer reports them (the channel stopped or
+	 * restarted while looping) end when they were last seen; rows older than 7 days go.
+	 */
+	public static function closeStale(int $rNow): void {
+		$db = self::db();
+		$db->query('UPDATE `golive_loops` SET `ended` = `seen` WHERE `server_id` = ? AND `ended` = 0 AND `seen` < ?', (int) SERVER_ID, $rNow - 180);
+		$db->query('DELETE FROM `golive_loops` WHERE `since` < ?', $rNow - 7 * 86400);
+	}
+
+	/**
+	 * What to log for a loop, given what was logged before. PURE.
+	 *
+	 * @return array<string,string> action => line (labels only, never a URL)
+	 */
+	public static function loopLines(array $rLoop, bool $rStartLogged, bool $rEndLogged): array {
+		$rSource = (string) ($rLoop['source'] ?? '?');
+		$rTo = (string) ($rLoop['switched_to'] ?? '');
+		$rEnded = (int) ($rLoop['ended'] ?? 0) > 0;
+		$rLines = [];
+		if (!$rStartLogged) {
+			$rLines['SOURCE_LOOP'] = $rSource . ': ' . (string) ($rLoop['msg'] ?? 'looping')
+				. ($rTo !== '' ? '; switched to ' . $rTo : ($rEnded ? '' : '; no other source, stayed on it'));
+		}
+		if ($rEnded && !$rEndLogged) {
+			$rLines['SOURCE_LOOP_END'] = $rTo !== '' ? $rSource . ': left for ' . $rTo : $rSource . ': new pictures again';
+		}
+		return $rLines;
 	}
 
 	/** "source 1 -> source 3 (HTTP 404)": labels only, never a URL. PURE. */

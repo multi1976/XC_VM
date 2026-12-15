@@ -10,8 +10,9 @@ use XcVm\Infrastructure\Database\DatabaseFactory;
 
 /**
  * Go Live Engine: a source driver (GoliveDriver) that runs copy-only live
- * channels through bin/xcvm-golive in ffmpeg's place. One table (the clock
- * repair per channel, golive_options), no pages:
+ * channels through bin/xcvm-golive in ffmpeg's place. Two tables (the clock
+ * repair per channel, golive_options; the loops the engine found, golive_loops,
+ * which Overview reads), no pages:
  * a channel uses the engine when one of its sources is written
  * golive://host/path (http) or golives://host/path (https).
  */
@@ -21,7 +22,7 @@ class GoliveModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.7.0';
+		return '0.7.1';
 	}
 
 	public function registerCommands(CommandRegistry $registry): void {
@@ -47,7 +48,9 @@ class GoliveModule extends BaseModule {
 			@unlink(GoliveDriver::statusPath((int) $rID) . '.seen');
 		}
 		try {
-			DatabaseFactory::get()?->query('DELETE FROM `golive_options` WHERE `stream_id` IN (' . implode(',', array_map('intval', $event->streamIds)) . ')');
+			$rIds = implode(',', array_map('intval', $event->streamIds));
+			DatabaseFactory::get()?->query('DELETE FROM `golive_options` WHERE `stream_id` IN (' . $rIds . ')');
+			DatabaseFactory::get()?->query('DELETE FROM `golive_loops` WHERE `stream_id` IN (' . $rIds . ')');
 		} catch (\Throwable) {
 			// before 0.6 the table is not there
 		}

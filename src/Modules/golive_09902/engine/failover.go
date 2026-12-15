@@ -17,7 +17,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -49,6 +48,7 @@ type failover struct {
 	count    int
 	now      func() time.Time
 	last     *switchRecord
+	st       *engineStatus
 }
 
 type switchRecord struct {
@@ -87,6 +87,7 @@ func newFailover(c *failoverConfig, source string) *failover {
 	if f.current.Label == "" {
 		f.current.Label = "the panel's source"
 	}
+	f.st = newEngineStatus(cfg.Status, f.current.Label)
 	f.writeStatus()
 	return f
 }
@@ -190,6 +191,10 @@ func (f *failover) next(client *http.Client, opts fetchOpts, wait time.Duration,
 		f.last = &switchRecord{At: f.now().Unix(), From: from, To: f.current.Label, Why: shortReason(why)}
 		logf("switched from %s to %s (%s)", from, f.current.Label, shortReason(why))
 		f.writeStatus()
+		var l looping
+		if errors.As(why, &l) {
+			f.st.loopEnd(f.current.Label)
+		}
 		return body, nil
 	}
 	if tried == 0 {
@@ -227,18 +232,18 @@ func shortReason(err error) string {
 
 // writeStatus leaves the current source and the last switch where the driver reads them.
 func (f *failover) writeStatus() {
-	if f == nil || f.cfg.Status == "" {
+	if f == nil {
 		return
 	}
-	doc := map[string]any{"source": f.current.Label, "switches": f.count, "switching": !f.off, "updated": f.now().Unix()}
-	if f.last != nil {
-		doc["last"] = f.last
+	f.st.setSource(f.current.Label, f.count, !f.off, f.last)
+}
+
+// status: the status file the failover writes, for the loop watch to add to.
+func (f *failover) status() *engineStatus {
+	if f == nil {
+		return nil
 	}
-	b, _ := json.Marshal(doc)
-	tmp := filepath.Join(filepath.Dir(f.cfg.Status), "."+filepath.Base(f.cfg.Status)+".tmp")
-	if os.WriteFile(tmp, b, 0644) == nil {
-		_ = os.Rename(tmp, f.cfg.Status)
-	}
+	return f.st
 }
 
 // hardFailure: an answer that says the source will not come back by
@@ -249,6 +254,8 @@ func hardFailure(err error) bool {
 	if errors.As(err, &h) {
 		switch h.code {
 		case 401, 403, 404, 410:
+			return true
+		case 407: // the provider holds the line after closing it (~20 s): another source plays sooner
 			return true
 		}
 	}

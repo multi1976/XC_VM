@@ -170,6 +170,24 @@ and repairs a clock that is plainly wrong (`engine/clock.go`):
   `live.php` hands the viewer over as soon as the fanout has data, without
   waiting for the first `_0.ts` segment file.
 
+## Loops in Overview, 407 (0.7.1)
+
+- **Loops are kept.** The engine writes the loop it found to its status file
+  (`tmp/golive/<id>.status.json`, field `loop`: since, source, msg,
+  switched_to, ended), also on a channel with no other source. Every minute
+  `cron:golive_status` copies it to the table `golive_loops` (a row per loop,
+  open while `ended` is 0; kept 7 days) and logs it on the stream once:
+  `SOURCE_LOOP` (`source 1: 7 of 7 keyframes repeat in 60 s; no other source,
+  stayed on it` or `…; switched to source 3`) and `SOURCE_LOOP_END`
+  (`source 1: new pictures again` / `source 1: left for source 3`). A loop
+  still open when the engine stops reporting it (the channel stopped) ends
+  when it was last seen. Overview reads `GoliveLoops::recent()`: open loops
+  first, then those that ended in the last 24 h.
+- **HTTP 407.** Some providers close the connection after a few minutes and
+  then answer 407 for ~20 s. With another source in the list golive now
+  switches at once, as for 401/403/404/410, instead of reconnecting for
+  `switch_after` seconds; with none it keeps reconnecting as before.
+
 ## Update an installed module
 
 ```bash

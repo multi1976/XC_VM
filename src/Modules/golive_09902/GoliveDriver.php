@@ -54,7 +54,7 @@ final class GoliveDriver implements SourceDriverInterface {
 			self::binaryPath(),
 			// the source URL goes to the 0600 config with the fetch options: provider
 			// URLs carry the account in their path, and argv is visible to `ps`
-			'--config', self::writeConfig((int) $ctx['stream_id'], $rUpstream, (array) ($ctx['fetch'] ?? []), GoliveFailover::forStream((int) $ctx['stream_id'], (string) $ctx['url'], time())),
+			'--config', self::writeConfig((int) $ctx['stream_id'], $rUpstream, (array) ($ctx['fetch'] ?? []), GoliveFailover::forStream((int) $ctx['stream_id'], (string) $ctx['url'], time()), GoliveFailover::labelFor((int) $ctx['stream_id'], (string) $ctx['url'])),
 			'--playlist', $rHls['dir'] . $rHls['playlist'],
 			'--segment', $rHls['dir'] . $rHls['segment_pattern'],
 			'--hls-time', (string) $rHls['seg_time'],
@@ -225,13 +225,13 @@ final class GoliveDriver implements SourceDriverInterface {
 		}
 	}
 
-	/** Where the engine tells which source it plays and its last switch (failover). */
+	/** Where the engine tells which source it plays, its last switch (failover) and the last loop found. */
 	public static function statusPath(int $streamId): string {
 		return TMP_PATH . 'golive/' . $streamId . '.status.json';
 	}
 
 	/** @param array{sources: list<array{url:string,label:string}>, label: string}|null $failover */
-	private static function writeConfig(int $streamId, string $source, array $fetch, ?array $failover = null): string {
+	private static function writeConfig(int $streamId, string $source, array $fetch, ?array $failover = null, string $label = ''): string {
 		$rDir = dirname(self::configPath($streamId));
 		if (!is_dir($rDir) && !@mkdir($rDir, 0700, true) && !is_dir($rDir)) {
 			throw new \RuntimeException('cannot create ' . $rDir);
@@ -239,7 +239,8 @@ final class GoliveDriver implements SourceDriverInterface {
 		$rFetch = array_intersect_key($fetch, array_flip(['user_agent', 'proxy', 'cookie', 'headers']));
 		$rPath = self::configPath($streamId);
 		$rTmp = $rPath . '.' . getmypid() . '.tmp';
-		$rConfig = ['source' => $source, 'fetch' => (object) $rFetch, 'clock_repair' => GoliveClockCommand::mode($streamId)];
+		// the status file: the source played, its switches (0.5) and a loop found on it (0.7.1)
+		$rConfig = ['source' => $source, 'fetch' => (object) $rFetch, 'clock_repair' => GoliveClockCommand::mode($streamId), 'status' => self::statusPath($streamId), 'label' => $failover['label'] ?? $label];
 		@unlink(self::statusPath($streamId));
 		if ($failover !== null) {
 			// the other sources carry accounts too: they stay in this 0600 file
