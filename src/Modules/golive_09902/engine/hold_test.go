@@ -1,0 +1,75 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// While the source is away the players get the last picture and silence, and
+// what they get decodes: the held segment is a picture a second with AAC silence.
+func TestThePictureIsHeldWhileTheSourceIsAway(t *testing.T) {
+	ts := sampleTS(t)
+	half := len(ts) / 2 / pktSize * pktSize
+	var calls atomic.Int32
+	var backAt atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		switch {
+		case n == 1:
+			w.Header().Set("Content-Type", "video/mp2t")
+			_, _ = w.Write(ts[:half])
+			backAt.Store(time.Now().Add(6 * time.Second).UnixNano())
+		case time.Now().UnixNano() < backAt.Load():
+			w.WriteHeader(407) // the provider holds the line
+		case n < 100 && backAt.Load() > 0:
+			backAt.Store(-1)
+			w.Header().Set("Content-Type", "video/mp2t")
+			_, _ = w.Write(ts)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "c.json")
+	_ = os.WriteFile(cfg, []byte(`{"source":"`+srv.URL+`/l.ts","reconnect_sec":10}`), 0600)
+	_ = runInit("", cfg, dir+"/8_.m3u8", dir+"/8_%d.ts", 4, 0, 30, 3, "", "")
+
+	pl, _ := os.ReadFile(dir + "/8_.m3u8")
+	m := regexp.MustCompile(`#EXT-X-DISCONTINUITY\n#EXTINF:([0-9.]+),\n(8_\d+\.ts)`).FindSubmatch(pl) // the first after the drop: held
+	if m == nil {
+		t.Fatalf("no held segment after the drop:\n%s", pl)
+	}
+	held := filepath.Join(dir, string(m[2]))
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not installed")
+	}
+	out, err := exec.Command("ffmpeg", "-v", "error", "-i", held, "-af", "volumedetect", "-f", "null", "-").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "" {
+		t.Fatalf("the held segment does not decode cleanly: %v\n%s", err, out)
+	}
+	info, _ := exec.Command("ffprobe", "-v", "error", "-count_frames", "-show_entries", "stream=codec_type,nb_read_frames", "-of", "csv=p=0", held).Output()
+	t.Logf("held %s s: %s", m[1], info)
+	if !strings.Contains(string(info), "video,") || !strings.Contains(string(info), "audio,") {
+		t.Fatalf("want picture and sound in the held segment: %s", info)
+	}
+	vol, _ := exec.Command("ffmpeg", "-i", held, "-af", "volumedetect", "-vn", "-f", "null", "-").CombinedOutput()
+	if mv := regexp.MustCompile(`max_volume: (-?[0-9.]+|-inf) dB`).FindSubmatch(vol); mv == nil || !(string(mv[1]) == "-inf" || strings.HasPrefix(string(mv[1]), "-9")) {
+		t.Fatalf("the held sound is not silence: %s", mv)
+	}
+}
+
+func TestNoHeldPictureBeforeAKeyframe(t *testing.T) {
+	h := newHoldFrame()
+	if h.fill(time.Now()) != nil {
+		t.Fatal("nothing seen, nothing to hold")
+	}
+}

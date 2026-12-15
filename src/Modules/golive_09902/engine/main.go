@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.7.1"
+const version = "0.8.0"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -46,6 +46,10 @@ type config struct {
 	// the status file (status.go) and the label of the source golive starts with
 	Status string `json:"status"`
 	Label  string `json:"label"`
+	// the file the panel writes to send the channel back to a source of the list (back.go)
+	Back string `json:"back"`
+	// no held picture while the source is away (hold.go)
+	NoHold bool `json:"no_hold"`
 }
 
 func logf(format string, a ...any) {
@@ -174,12 +178,35 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 		source, ctype = fo.current.URL, "switched"
 	}
 	logf("v%s connected (%s), segments of %d s, the first %d of %d s", version, ctype, hlsTime, seg.initCount, initTime)
+	out := newOutput(seg, ing, prog, !cfg.NoHold)
+	defer out.close()
+	var bw *backWatch
+	if fo.active() {
+		bw = newBackWatch(cfg.Back, backPoll)
+		defer bw.close()
+	}
 	for {
-		lastData, err := session(body, stall, seg, prog, ing, fix, lw, st, fo.canSwitch)
+		lastData, err := session(body, stall, out, fix, lw, st, fo.canSwitch, bw.pending)
+		var back backRequest
+		if errors.As(err, &back) {
+			out.discontinuity()
+			fix.reset()
+			lw.reset()
+			b, berr := fo.switchTo(client, cfg.Fetch, switchWait, back.label, "back to "+back.label+", nobody watching")
+			if berr == nil {
+				body, source = b, fo.current.URL
+				continue
+			}
+			logf("back to %s failed: %v; staying on %s", back.label, berr, fo.current.Label)
+			if body, _, err = connect(client, source, cfg.Fetch, stall); err == nil {
+				continue
+			}
+			lastData = time.Now()
+		}
 		if !isRetryable(err) || window <= 0 {
 			return err
 		}
-		seg.discontinuity()
+		out.discontinuity()
 		fix.reset()
 		lw.reset()
 		deadline := lastData.Add(window)
@@ -310,7 +337,7 @@ func snippet(b []byte) string {
 }
 
 // session reads one connection until it fails; it returns when data last arrived.
-func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *progress, ing *ingestWriter, fix *clockFix, lw *loopWatch, st *engineStatus, canSwitch func() bool) (time.Time, error) {
+func session(body io.ReadCloser, stall time.Duration, o *output, fix *clockFix, lw *loopWatch, st *engineStatus, canSwitch func() bool, back func() string) (time.Time, error) {
 	defer body.Close()
 	lastData := time.Now()
 	var stalled atomic.Bool
@@ -342,6 +369,11 @@ func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *prog
 		if n%64 == 0 {
 			watch.Reset(stall)
 			lastData = time.Now()
+			if back != nil {
+				if l := back(); l != "" {
+					return lastData, backRequest{l}
+				}
+			}
 		}
 		if pkt[0] != 0x47 {
 			synced = false
@@ -363,16 +395,12 @@ func session(body io.ReadCloser, stall time.Duration, seg *segmenter, prog *prog
 		if fix != nil {
 			var splice bool
 			if out, splice = fix.process(pkt); splice {
-				seg.splice()
+				o.splice()
 			}
 		}
-		if ing != nil {
-			ing.write(out)
-		}
-		if err := seg.push(out); err != nil {
+		if err := o.write(out); err != nil {
 			return lastData, err // a disk write error is not the source's
 		}
-		prog.add(pktSize, seg.frames, seg.mediaUs)
 	}
 }
 

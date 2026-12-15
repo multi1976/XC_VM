@@ -5,8 +5,10 @@ namespace XcVm\Module\Golive;
 use XcVm\Cli\CommandInterface;
 use XcVm\Cli\CronTrait;
 use XcVm\Core\Cluster\NodeRole;
+use XcVm\Domain\Stream\ConnectionTracker;
 use XcVm\Domain\Stream\StreamProcess;
 use XcVm\Infrastructure\Database\DatabaseAware;
+use XcVm\Infrastructure\Redis\RedisManager;
 
 /**
  * `cron:golive_status` — every minute, MAIN only: what golive's engines said
@@ -65,6 +67,11 @@ class GoliveStatusCronJob implements CommandInterface {
 			}
 			if ((int) ($rStatus['switches'] ?? 0) > 0) {
 				$rLogged += self::one((int) $m[1], $rStatus, $rFile . '.seen');
+				try {
+					self::maybeBack((int) $m[1], $rStatus, time());
+				} catch (\Throwable) {
+					// Source Health or the connection store not readable: stay where it is
+				}
 			}
 		}
 		try {
@@ -146,6 +153,60 @@ class GoliveStatusCronJob implements CommandInterface {
 			$rLines['SOURCE_LOOP_END'] = $rTo !== '' ? $rSource . ': left for ' . $rTo : $rSource . ': new pictures again';
 		}
 		return $rLines;
+	}
+
+	/** After a switch the first source is not asked for again before this (it fails again, or the engine just left it). */
+	public const BACK_AFTER = 600;
+
+	/**
+	 * golive 0.8: a channel playing another source than its first goes back to it
+	 * when nobody watches (nobody sees the switch) and Source Health finds the first
+	 * source fine. The request is a file the engine reads within 5 s.
+	 */
+	public static function maybeBack(int $rStreamId, array $rStatus, int $rNow): bool {
+		$rPath = GoliveDriver::backPath($rStreamId);
+		if (is_file($rPath)) {
+			return false;
+		}
+		$rConfig = json_decode((string) @file_get_contents(GoliveDriver::configPath($rStreamId)), true);
+		$rLabels = array_column((array) ($rConfig['failover']['sources'] ?? []), 'label');
+		$db = self::db();
+		$rRunning = (int) ($db->fetchAll('SELECT `pid` FROM `streams_servers` WHERE `stream_id` = ? AND `server_id` = ?', $rStreamId, (int) SERVER_ID)[0]['pid'] ?? 0) > 0;
+		$rFirst = $db->fetchAll('SELECT `excluded`, `status` FROM `source_health_scores` WHERE `stream_id` = ? AND `position` = 0', $rStreamId)[0] ?? null;
+		$rViewers = self::viewers($rStreamId);
+		if (!self::shouldGoBack($rStatus, $rLabels, $rRunning, $rFirst, $rViewers, $rNow)) {
+			return false;
+		}
+		return @file_put_contents($rPath, "source 1\n") !== false;
+	}
+
+	/**
+	 * PURE: go back to source 1 now? On another source, switching on, source 1 in
+	 * the engine's list, the last switch BACK_AFTER ago, the channel running, Source
+	 * Health finding source 1 fine (not excluded, audit ok) and no viewer (null:
+	 * not known, which is not "nobody").
+	 *
+	 * @param list<string> $rLabels the labels of the engine's failover list
+	 * @param array{excluded?:mixed,status?:mixed}|null $rFirst source 1's row in source_health_scores
+	 */
+	public static function shouldGoBack(array $rStatus, array $rLabels, bool $rRunning, ?array $rFirst, ?int $rViewers, int $rNow): bool {
+		return ($rStatus['source'] ?? '') !== 'source 1'
+			&& ($rStatus['switching'] ?? false) === true
+			&& in_array('source 1', $rLabels, true)
+			&& $rNow - (int) ($rStatus['last']['at'] ?? 0) >= self::BACK_AFTER
+			&& $rRunning
+			&& $rFirst !== null && (int) ($rFirst['excluded'] ?? 1) === 0 && (string) ($rFirst['status'] ?? '') === 'ok'
+			&& $rViewers === 0;
+	}
+
+	/** Viewers of the channel on this server plus servers restreaming it from here; null when not known. */
+	private static function viewers(int $rStreamId): ?int {
+		$rRestreams = (int) (ConnectionTracker::attachedRestreamCounts([$rStreamId], (int) SERVER_ID)[$rStreamId] ?? 0);
+		if (RedisManager::instance() instanceof \Redis) {
+			$rCounts = ConnectionTracker::streamViewerCounts([$rStreamId], (int) SERVER_ID);
+			return $rCounts === null ? null : (int) ($rCounts[$rStreamId] ?? 0) + $rRestreams;
+		}
+		return (int) (ConnectionTracker::onlineClientCounts([$rStreamId], (int) SERVER_ID)[$rStreamId] ?? 0) + $rRestreams;
 	}
 
 	/** "source 1 -> source 3 (HTTP 404)": labels only, never a URL. PURE. */

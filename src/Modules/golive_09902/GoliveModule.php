@@ -22,7 +22,7 @@ class GoliveModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.7.1';
+		return '0.8.0';
 	}
 
 	public function registerCommands(CommandRegistry $registry): void {
@@ -46,6 +46,7 @@ class GoliveModule extends BaseModule {
 			@unlink(GoliveDriver::configPath((int) $rID));
 			@unlink(GoliveDriver::statusPath((int) $rID));
 			@unlink(GoliveDriver::statusPath((int) $rID) . '.seen');
+			@unlink(GoliveDriver::backPath((int) $rID));
 		}
 		try {
 			$rIds = implode(',', array_map('intval', $event->streamIds));

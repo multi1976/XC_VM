@@ -135,6 +135,24 @@ namespace {
 			@unlink($rSeen);
 		}
 
+		public function testTheChannelGoesBackToSourceOneOnlyWhenNobodyWatches(): void {
+			$C = \XcVm\Module\Golive\GoliveStatusCronJob::class;
+			$rStatus = ['source' => 'source 2', 'switching' => true, 'last' => ['at' => self::NOW - 900]];
+			$rLabels = ['source 1', 'source 2'];
+			$rFine = ['excluded' => 0, 'status' => 'ok'];
+			$this->assertTrue($C::shouldGoBack($rStatus, $rLabels, true, $rFine, 0, self::NOW));
+			$this->assertFalse($C::shouldGoBack($rStatus, $rLabels, true, $rFine, 1, self::NOW), 'someone watches');
+			$this->assertFalse($C::shouldGoBack($rStatus, $rLabels, true, $rFine, null, self::NOW), 'viewers not known');
+			$this->assertFalse($C::shouldGoBack(['last' => ['at' => self::NOW - 60]] + $rStatus, $rLabels, true, $rFine, 0, self::NOW), 'just switched');
+			$this->assertFalse($C::shouldGoBack(['source' => 'source 1'] + $rStatus, $rLabels, true, $rFine, 0, self::NOW), 'already there');
+			$this->assertFalse($C::shouldGoBack(['switching' => false] + $rStatus, $rLabels, true, $rFine, 0, self::NOW), 'switching stopped (flapping)');
+			$this->assertFalse($C::shouldGoBack($rStatus, ['source 2', 'source 3'], true, $rFine, 0, self::NOW), 'source 1 not in the list (another format)');
+			$this->assertFalse($C::shouldGoBack($rStatus, $rLabels, false, $rFine, 0, self::NOW), 'not running');
+			$this->assertFalse($C::shouldGoBack($rStatus, $rLabels, true, ['excluded' => 1, 'status' => 'ok'], 0, self::NOW), 'excluded');
+			$this->assertFalse($C::shouldGoBack($rStatus, $rLabels, true, ['excluded' => 0, 'status' => 'loop'], 0, self::NOW), 'the audit finds a loop');
+			$this->assertFalse($C::shouldGoBack($rStatus, $rLabels, true, null, 0, self::NOW), 'not scored');
+		}
+
 		public function testALoopIsLoggedWhenItStartsAndWhenItIsOver(): void {
 			$C = \XcVm\Module\Golive\GoliveStatusCronJob::class;
 			$rOpen = ['since' => self::NOW, 'source' => 'source 1', 'msg' => '7 of 7 keyframes repeat in 60 s'];

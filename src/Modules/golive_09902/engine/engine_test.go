@@ -343,7 +343,7 @@ func TestReconnectAfterDrop(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "c.json")
-	_ = os.WriteFile(cfg, []byte(`{"source":"`+srv.URL+`/l.ts","reconnect_sec":6}`), 0600)
+	_ = os.WriteFile(cfg, []byte(`{"source":"`+srv.URL+`/l.ts","reconnect_sec":6,"no_hold":true}`), 0600)
 	start := time.Now()
 	err := runInit("", cfg, dir+"/8_.m3u8", dir+"/8_%d.ts", 4, 0, 20, 3, "", "")
 	if err == nil || !strings.Contains(err.Error(), "source gone for 6s") {

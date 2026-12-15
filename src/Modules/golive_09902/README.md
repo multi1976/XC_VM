@@ -188,6 +188,33 @@ and repairs a clock that is plainly wrong (`engine/clock.go`):
   switches at once, as for 401/403/404/410, instead of reconnecting for
   `switch_after` seconds; with none it keeps reconnecting as before.
 
+## Back to source 1, held picture (0.8)
+
+- **Back to source 1 when nobody watches.** After a switch the channel stays on
+  the source it went to. Every minute `cron:golive_status` looks at the
+  channels golive moved: when the channel is on another source than its first,
+  the last switch was 10 minutes ago or more, Source Health finds source 1 fine
+  (`source_health_scores`: not excluded, audit `ok`), source 1 is in the
+  engine's failover list and **nobody watches** (no viewer on this server, no
+  server restreaming it from here; viewers not known = no), it writes
+  `tmp/golive/<id>.back` ("source 1"). The engine reads it within 5 s, closes
+  the source it plays and connects to source 1 (one connection at a time, as
+  always): `switched from source 2 to source 1 (back to source 1, nobody
+  watching)`, logged on the stream like any switch. If source 1 does not
+  answer, the engine goes straight back to the source it had. A channel watched
+  all day stays on its backup until its next restart (06:00), which starts on
+  source 1 anyway; an on-demand channel always starts on source 1.
+- **Held picture.** When the source sends nothing for 2 s (a drop, a reconnect,
+  407, a switch), players get the last keyframe again once a second, with
+  timestamps going on in real time, PAT/PMT and PCR, and AAC-LC silence when
+  the sound is AAC (mono or stereo; other sound: picture only), in HLS and in
+  the stream to the fanout. Players stay on the channel instead of giving up.
+  When the source is back the segment is cut and marked as a discontinuity,
+  like after any reconnect: `no data from the source for 2s: holding the last
+  picture` ... `source back after 6 s of held picture`. Nothing is decoded or
+  encoded (the keyframe is the source's own access unit). `"no_hold": true` in
+  the engine config turns it off.
+
 ## Update an installed module
 
 ```bash

@@ -230,6 +230,11 @@ final class GoliveDriver implements SourceDriverInterface {
 		return TMP_PATH . 'golive/' . $streamId . '.status.json';
 	}
 
+	/** Where the panel asks the engine to go back to a source of its list (0.8: back to source 1 when nobody watches). */
+	public static function backPath(int $streamId): string {
+		return TMP_PATH . 'golive/' . $streamId . '.back';
+	}
+
 	/** @param array{sources: list<array{url:string,label:string}>, label: string}|null $failover */
 	private static function writeConfig(int $streamId, string $source, array $fetch, ?array $failover = null, string $label = ''): string {
 		$rDir = dirname(self::configPath($streamId));
@@ -245,6 +250,8 @@ final class GoliveDriver implements SourceDriverInterface {
 		if ($failover !== null) {
 			// the other sources carry accounts too: they stay in this 0600 file
 			$rConfig['failover'] = ['sources' => $failover['sources'], 'label' => $failover['label'], 'switch_after' => 10, 'status' => self::statusPath($streamId)];
+			$rConfig['back'] = self::backPath($streamId);
+			@unlink(self::backPath($streamId));
 		}
 		if (file_put_contents($rTmp, json_encode($rConfig, JSON_UNESCAPED_SLASHES)) === false) {
 			throw new \RuntimeException('cannot write ' . $rPath);
