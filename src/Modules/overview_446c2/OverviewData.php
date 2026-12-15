@@ -13,7 +13,8 @@ use XcVm\Public\Controllers\Admin\DashboardController;
  * Everything on the Overview page that changes slowly, in one answer
  * (`api?action=overview_data`, polled every minute): the service checks, the
  * panel's own notices, lines by expiry, the channels' state and restarts,
- * provider accounts near their limit and connections by country.
+ * provider accounts near their limit, sources golive found looping and
+ * connections by country.
  *
  * Read-only. Each part is read on its own: one that fails comes back null and
  * the page says it could not be read, the others are still shown.
@@ -48,6 +49,7 @@ final class OverviewData {
 		$rRestarts = self::part(static fn (): ?array => self::restarts($rNow));
 		$rProviders = self::part(static fn (): array => self::providerLoad(self::providerRows()));
 		$rAccounts = self::part(static fn (): array => self::accountLoad(self::accountRows(), $rProviders ?? [], $rNow));
+		$rLoops = self::part(static fn (): array => self::loopRows($rNow));
 		$rNames = GeoReference::countryCodes();
 		$rNowCountries = self::part(static fn (): array => self::topCountries(self::countriesNow(), $rNames));
 		$rWeek = self::part(static function () use ($rNow, $rNames): ?array {
@@ -58,7 +60,7 @@ final class OverviewData {
 		return [
 			'time' => $rNow,
 			'system' => $rSystem,
-			'notices' => self::notices($rStreams['down'] ?? 0, $rDown ?? [], $rRestarts['top'] ?? [], $rProviders ?? [], $rLines['today'] ?? 0, $rAccounts ?? []),
+			'notices' => self::notices($rStreams['down'] ?? 0, $rDown ?? [], $rRestarts['top'] ?? [], $rProviders ?? [], $rLines['today'] ?? 0, $rAccounts ?? [], $rLoops ?? []),
 			'lines' => $rLines,
 			'streams' => $rStreams,
 			'restarts' => $rRestarts,
@@ -322,6 +324,46 @@ final class OverviewData {
 		return $rOut;
 	}
 
+	/**
+	 * The loops golive found on the channels' sources (golive 0.7.1+): open ones,
+	 * then those over within 24 h; none when golive is not installed.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private static function loopRows(int $rNow): array {
+		if (!class_exists('XcVm\\Module\\Golive\\GoliveLoops')) {
+			return [];
+		}
+		return \XcVm\Module\Golive\GoliveLoops::recent($rNow);
+	}
+
+	/**
+	 * A notice per channel for its latest loop: still looping (golive had no other
+	 * source to go to) is red, a loop golive left or that ended is yellow.
+	 *
+	 * @param list<array{stream_id:int,name:string,since:int,source:string,msg:string,switched_to:string,ended:int}> $rLoops newest first
+	 * @return list<array{level:string,text:string,url:string}>
+	 */
+	public static function loopNotices(array $rLoops): array {
+		$rOut = [];
+		$rSeen = [];
+		foreach ($rLoops as $rL) {
+			$rId = (int) $rL['stream_id'];
+			if (isset($rSeen[$rId])) {
+				continue;
+			}
+			$rSeen[$rId] = true;
+			$rName = $rL['name'] !== '' ? $rL['name'] : 'Channel ' . $rId;
+			$rSource = $rL['source'] !== '' ? $rL['source'] : 'its source';
+			$rOut[] = match (true) {
+				$rL['ended'] === 0 => ['level' => 'high', 'text' => $rName . ': ' . $rSource . ' is replaying the same pictures since ' . date('H:i', $rL['since']) . ', no other source to switch to', 'url' => 'stream?id=' . $rId],
+				$rL['switched_to'] !== '' => ['level' => 'medium', 'text' => $rName . ': ' . $rSource . ' was replaying the same pictures at ' . date('H:i', $rL['since']) . ', golive switched to ' . $rL['switched_to'], 'url' => 'stream?id=' . $rId],
+				default => ['level' => 'medium', 'text' => $rName . ': ' . $rSource . ' replayed the same pictures from ' . date('H:i', $rL['since']) . ' to ' . date('H:i', $rL['ended']), 'url' => 'stream?id=' . $rId],
+			};
+		}
+		return $rOut;
+	}
+
 	/** A host as both tables can compare it: lower case, without scheme or port. */
 	private static function host(string $rHost): string {
 		$rHost = strtolower(trim($rHost));
@@ -338,7 +380,7 @@ final class OverviewData {
 	 * @param list<array{id:int,name:string,active:int,max:int}> $rProviders
 	 * @return list<array{level:string,text:string,url:string}>
 	 */
-	public static function notices(int $rDownCount, array $rDown, array $rRestarts, array $rProviders, int $rExpiringToday, array $rAccounts = []): array {
+	public static function notices(int $rDownCount, array $rDown, array $rRestarts, array $rProviders, int $rExpiringToday, array $rAccounts = [], array $rLoops = []): array {
 		$rOut = [];
 		if ($rDownCount > 0) {
 			$rNames = array_map(static fn (array $s): string => $s['name'], $rDown);
@@ -355,6 +397,7 @@ final class OverviewData {
 				default => ['level' => 'medium', 'text' => 'Provider account ' . $rA['host'] . ' reached its limit (' . $rA['peak'] . ' of ' . $rA['max'] . ') at ' . date('H:i', $rA['peak_at']) . ' in the last 24 h', 'url' => 'source_audit?view=accounts'],
 			};
 		}
+		array_push($rOut, ...self::loopNotices($rLoops));
 		foreach ($rRestarts as $rS) {
 			if ($rS['count'] >= self::RESTART_NOTICE) {
 				$rOut[] = ['level' => $rS['count'] >= self::RESTART_HIGH ? 'high' : 'medium', 'text' => $rS['name'] . ' restarted ' . $rS['count'] . ' times in 24 h', 'url' => 'stream?id=' . $rS['id']];

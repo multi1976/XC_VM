@@ -169,6 +169,25 @@ final class OverviewTest extends TestCase {
 		], $rOut);
 	}
 
+	public function testALoopingSourceIsANoticeOncePerChannel(): void {
+		$at = static fn (int $t): string => date('H:i', $t);
+		$rLoops = [
+			['stream_id' => 3210, 'name' => 'RTSH Sport', 'since' => self::NOW - 600, 'source' => 'source 1', 'msg' => '7 of 7', 'switched_to' => '', 'ended' => 0],
+			['stream_id' => 4801, 'name' => 'Euro Film', 'since' => self::NOW - 3600, 'source' => 'source 1', 'msg' => '8 of 9', 'switched_to' => 'source 3', 'ended' => self::NOW - 3599],
+			['stream_id' => 3210, 'name' => 'RTSH Sport', 'since' => self::NOW - 7200, 'source' => 'source 1', 'msg' => '6 of 7', 'switched_to' => '', 'ended' => self::NOW - 6000],
+			['stream_id' => 22, 'name' => '', 'since' => self::NOW - 9000, 'source' => 'source 2', 'msg' => '9 of 9', 'switched_to' => '', 'ended' => self::NOW - 8000],
+		];
+		$this->assertSame([
+			['level' => 'high', 'text' => 'RTSH Sport: source 1 is replaying the same pictures since ' . $at(self::NOW - 600) . ', no other source to switch to', 'url' => 'stream?id=3210'],
+			['level' => 'medium', 'text' => 'Euro Film: source 1 was replaying the same pictures at ' . $at(self::NOW - 3600) . ', golive switched to source 3', 'url' => 'stream?id=4801'],
+			['level' => 'medium', 'text' => 'Channel 22: source 2 replayed the same pictures from ' . $at(self::NOW - 9000) . ' to ' . $at(self::NOW - 8000), 'url' => 'stream?id=22'],
+		], OverviewData::loopNotices($rLoops));
+		$rOut = OverviewData::notices(0, [], [], [], 1, [], $rLoops);
+		$this->assertSame(['high', 'medium', 'medium', 'medium'], array_column($rOut, 'level'));
+		$this->assertStringStartsWith('RTSH Sport: source 1 is replaying', $rOut[0]['text']);
+		$this->assertSame([], OverviewData::loopNotices([]));
+	}
+
 	public function testSystemChecksSplitWhatIsWrongFromWhatIsFine(): void {
 		$rOut = OverviewData::system([
 			['state' => 'ok', 'title' => 'Servers', 'detail' => '3 of 3 online'],

@@ -23,7 +23,7 @@ class OverviewModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.2.3';
+		return '0.2.4';
 	}
 
 	public function registerRoutes(Router $router): void {
