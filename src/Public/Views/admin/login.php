@@ -91,10 +91,11 @@ if (!isset($_SESSION['hash'])) {
     $rRecaptcha = (bool)($rSettings['recaptcha_enable'] ?? false);
     $rCurrentLang = Translator::current();
     $rIsRtl       = Translator::isRtl($rCurrentLang);
-    $rClassicLogin = UiReference::loginDesign($rSettings['login_design'] ?? null) === 'classic';
+    $rLoginDesign = UiReference::loginDesign($rSettings['login_design'] ?? null);
+    $rClassicLogin = $rLoginDesign !== 'scifi'; // "dusk" is the simple design on a dark background
 ?>
     <!DOCTYPE html>
-    <html lang="<?= htmlspecialchars($rCurrentLang, ENT_QUOTES); ?>" dir="<?= $rIsRtl ? 'rtl' : 'ltr'; ?>" data-login-design="<?= $rClassicLogin ? 'classic' : 'scifi'; ?>"<?= $rClassicLogin ? ' data-bs-theme="light"' : ''; ?>>
+    <html lang="<?= htmlspecialchars($rCurrentLang, ENT_QUOTES); ?>" dir="<?= $rIsRtl ? 'rtl' : 'ltr'; ?>" data-login-design="<?= htmlspecialchars($rLoginDesign, ENT_QUOTES); ?>"<?= $rClassicLogin ? ' data-bs-theme="light"' : ''; ?>>
 
     <head>
         <meta charset="UTF-8">
@@ -109,6 +110,7 @@ if (!isset($_SESSION['hash'])) {
             <link rel="stylesheet" href="assets/vendor/css/bootstrap.css">
             <link rel="stylesheet" href="assets/vendor/css/custom.css">
             <link rel="stylesheet" href="assets/xcvm/login-classic.css?v=1">
+<?php if ($rLoginDesign === 'dusk'): ?><link rel="stylesheet" href="assets/xcvm/login-dusk.css?v=1"><?php endif; ?>
             <script src="assets/xcvm/login-theme.js?v=3"></script>
         <?php else: ?>
             <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Share+Tech+Mono&display=swap">

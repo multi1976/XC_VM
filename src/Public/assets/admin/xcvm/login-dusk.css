@@ -1,0 +1,28 @@
+/* "Dusk" sign-in (fork): the simple design's card on a calm dark background.
+   CSS only, no image and no outside request. The glow follows the panel's
+   primary colour (--bs-primary-rgb, set by login-theme.js). */
+html[data-login-design="dusk"] body {
+	min-height: 100vh;
+	background-color: #1b1e2f;
+	background-image:
+		radial-gradient(900px circle at 88% -12%, rgba(var(--bs-primary-rgb, 115, 103, 240), 0.30), transparent 60%),
+		radial-gradient(700px circle at -6% 108%, rgba(56, 152, 180, 0.16), transparent 60%),
+		linear-gradient(160deg, #1b1e2f 0%, #23273f 55%, #2b2a4c 100%);
+	background-attachment: fixed;
+}
+html[data-login-design="dusk"] body::before {
+	content: "";
+	position: fixed;
+	inset: 0;
+	z-index: 0;
+	pointer-events: none;
+	background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+	background-size: 26px 26px;
+}
+html[data-login-design="dusk"] .page {
+	position: relative;
+	z-index: 1;
+}
+html[data-login-design="dusk"] .login-panel {
+	box-shadow: 0 12px 40px rgba(10, 12, 24, 0.35);
+}

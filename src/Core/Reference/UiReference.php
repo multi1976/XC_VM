@@ -30,7 +30,7 @@ final class UiReference {
 
 	/** @return list<string> Centrally selectable sign-in designs. */
 	public static function loginDesigns(): array {
-		return ['classic', 'scifi'];
+		return ['classic', 'dusk', 'scifi'];
 	}
 
 	/** Resolve missing or invalid preferences without constructing an asset path. */
