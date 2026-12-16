@@ -114,9 +114,9 @@ class StreamService {
 			$rArray['transcode_profile_id'] = 0;
 		}
 
-		if ($rArray['transcode_profile_id'] > 0) {
-			$rArray['enable_transcode'] = 1;
-		}
+		// Follows the profile both ways: a profile taken off a channel no longer
+		// leaves it flagged as transcoding (ffmpeg only, no native or driver path).
+		$rArray['enable_transcode'] = (int) ($rArray['transcode_profile_id'] > 0);
 
 		$rRestart = isset($rData['restart_on_edit']);
 
