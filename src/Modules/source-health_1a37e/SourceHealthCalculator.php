@@ -36,7 +36,7 @@ final class SourceHealthCalculator {
 	/** Actions that move the stream off its running source on purpose. */
 	private const PLANNED = ['PRIORITY_SWITCH', 'FORCE_SOURCE', 'AUTO_RESTART'];
 	/** Actions that are a quality problem of the source that is running. */
-	private const QUALITY = ['AUDIO_LOSS', 'FPS_DROP_THRESHOLD', 'FFMPEG_ERROR'];
+	private const QUALITY = ['AUDIO_LOSS', 'FPS_DROP_THRESHOLD', 'FFMPEG_ERROR', GoliveSignals::ISSUE];
 
 	/**
 	 * @param list<string> $rSources the stream's sources, in the operator's order.
@@ -97,7 +97,7 @@ final class SourceHealthCalculator {
 			}
 
 			switch (true) {
-				case $rAction === 'STREAM_FAILED':
+				case $rAction === 'STREAM_FAILED' || $rAction === GoliveSignals::FAILED:
 					$rFailed = $rSrc !== '' ? $rSrc : ($rRun['src'] ?? '');
 					if ($rRun !== null) {
 						self::close($rStats, $rRun, $rTime, $rFrom, false);
@@ -113,7 +113,7 @@ final class SourceHealthCalculator {
 						// A failure soon after the last one (on any server) is the same
 						// outage still going on — the panel retrying a source that keeps
 						// dropping — not a new one.
-						if ($rStats[$rFailed]['last_drop'] === 0 || $rTime - $rStats[$rFailed]['last_drop'] > self::INCIDENT_GAP_SEC) {
+						if ($rAction === GoliveSignals::FAILED || $rStats[$rFailed]['last_drop'] === 0 || $rTime - $rStats[$rFailed]['last_drop'] > self::INCIDENT_GAP_SEC) {
 							$rStats[$rFailed]['incidents']++;
 							$rStats[$rFailed]['incident_times'][] = $rTime;
 						}
@@ -142,6 +142,14 @@ final class SourceHealthCalculator {
 					$rBad = $rSrc !== '' ? $rSrc : ($rRun['src'] ?? '');
 					if (isset($rStats[$rBad])) {
 						$rStats[$rBad]['quality_issues']++;
+					}
+					break;
+
+				case $rAction === GoliveSignals::BURST:   // golive: the source on air sends in bursts
+					$rBad = $rSrc !== '' ? $rSrc : ($rRun['src'] ?? '');
+					if (isset($rStats[$rBad])) {
+						$rStats[$rBad]['quality_issues']++;
+						$rStats[$rBad]['bursts']++;
 					}
 					break;
 
@@ -186,7 +194,7 @@ final class SourceHealthCalculator {
 		}
 		unset($rRow);
 
-		return array_values($rStats);
+		return GoliveSignals::cap(array_values($rStats));
 	}
 
 	/** Failures closer together than this (on any server) are one incident. */
@@ -647,7 +655,7 @@ final class SourceHealthCalculator {
 		return [
 			'index' => $rIndex, 'source' => $rSource,
 			'starts' => 0, 'start_fails' => 0, 'failures' => 0, 'incidents' => 0, 'incident_times' => [], 'start_fail_times' => [], 'run_lengths' => [], 'recoveries' => [], 'moved_away' => 0, 'moved' => [], 'last_drop' => 0,
-			'quality_issues' => 0, 'switched_away' => 0,
+			'quality_issues' => 0, 'switched_away' => 0, 'bursts' => 0,
 			'uptime_sec' => 0, 'last_active' => 0, 'last_failure' => 0,
 			'running' => false, 'score' => null, 'confidence' => 'none',
 		];

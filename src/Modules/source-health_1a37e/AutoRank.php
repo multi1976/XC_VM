@@ -66,7 +66,7 @@ final class AutoRank {
 	public static function run(int $rNow): array {
 		$rStarted = microtime(true);
 		$rAudit = SourceHealthRepository::auditState();
-		$rLoops = LoopGuard::all();
+		$rLoops = GoliveSignals::loops();   // LoopGuard's and golive's open ones
 		$rStates = [];
 		foreach (self::db()->fetchAll('SELECT * FROM `source_health_rank_state`') ?: [] as $r) {
 			$rStates[(int) $r['stream_id']] = $r;
@@ -129,7 +129,7 @@ final class AutoRank {
 
 	/** The Source Health rows of one stream over [$rFrom, $rTo], as the report computes them. */
 	public static function rows(int $rStreamID, array $rSources, int $rFrom, int $rTo): array {
-		$rEvents = array_values(array_filter(SourceHealthRepository::events($rStreamID, $rFrom), static fn (array $e): bool => (int) $e['date'] <= $rTo));
+		$rEvents = array_values(array_filter(GoliveSignals::translate(SourceHealthRepository::events($rStreamID, $rFrom), $rSources, GoliveSignals::errors($rStreamID, $rFrom)), static fn (array $e): bool => (int) $e['date'] <= $rTo));
 		$rDrops = [];
 		foreach ($rEvents as $rEvent) {
 			if (in_array($rEvent['action'], ['STREAM_FAILED', 'STREAM_START_FAIL'], true) && trim((string) $rEvent['source']) !== '') {

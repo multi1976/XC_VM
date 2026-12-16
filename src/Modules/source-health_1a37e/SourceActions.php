@@ -172,7 +172,7 @@ final class SourceActions {
 	public static function apply(string $rAction, array $rItems, string $rHost, int $rUserID, int $rNow): array {
 		$rState = SourceHealthRepository::auditState();
 		// A loop may be moved to the end like a source that is off.
-		foreach (LoopGuard::all() as $rLoops) {
+		foreach (GoliveSignals::loops() as $rLoops) {
 			$rState = LoopGuard::mark($rState, $rLoops);
 		}
 		[$rStreams, $rWanted] = self::select($rAction, $rItems, $rHost, $rState);

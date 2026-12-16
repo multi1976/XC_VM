@@ -28,7 +28,7 @@ final class SourceHealthTab {
 			$rNow = time();
 			$rFrom = $rNow - self::window();
 			$rStreamID = (int) $rStream['id'];
-			$rEvents = SourceHealthRepository::events($rStreamID, $rFrom);
+			$rEvents = GoliveSignals::translate(SourceHealthRepository::events($rStreamID, $rFrom), $rSources, GoliveSignals::errors($rStreamID, $rFrom));
 			$rRunning = SourceHealthRepository::running($rStreamID);
 			$rDayFrom = max($rFrom, $rNow - 86400);
 			$rDrops = [];
@@ -52,7 +52,7 @@ final class SourceHealthTab {
 
 		$rFind = '<a href="./source_audit?view=find&amp;level=all&amp;q=' . rawurlencode(SourceHealthRepository::raw((string) ($rStream['stream_display_name'] ?? ''))) . '" target="_blank" rel="noopener">Find other sources for this stream ↗</a>';
 		$rOpen = self::autoRankNote((int) $rStream['id'], $rSources) . '<p class="mb-2">' . ($rFullPage ? '' : '<a href="./source_health?id=' . (int) $rStream['id'] . '" target="_blank" rel="noopener">Open this report as a full page ↗</a> · ') . $rFind . '</p>';
-		$rLoops = LoopGuard::all()[$rStreamID] ?? [];
+		$rLoops = GoliveSignals::loops()[$rStreamID] ?? [];
 		foreach ($rRows as &$rLoopRow) {
 			$rLoopRow['loop'] = $rLoops[SourceProber::key((string) $rLoopRow['source'])] ?? null;
 			$rLoopRow['stream_id'] = $rStreamID;
@@ -336,8 +336,9 @@ final class SourceHealthTab {
 					. ' <button type="button" class="btn btn-sm py-0 px-1 btn-outline-secondary sa-snap" data-stream="' . (int) ($rRow['stream_id'] ?? 0) . '"'
 						. ($rRow['running'] ? ' data-live="1" title="A picture of the stream as it plays now, from its own segments on this server"' : ' data-hash="' . SourceProber::key((string) $rRow['source']) . '" title="A picture of this source: does it carry this channel?"') . '>&#128247;</button><div class="sa-snap-out"></div>'
 					. (($rRow['loop'] ?? null) !== null ? '<br><span class="badge ' . ($rRow['loop']['kind'] === 'loop' ? 'bg-danger' : 'bg-label-warning') . ' text-wrap" title="' . $h(LoopGuard::describe($rRow['loop'])) . '">'
-						. ($rRow['loop']['kind'] === 'loop' ? 'loop: comes from this panel' : 'its server restreams this panel') . '</span>' : '') . '</td>'
-				. '<td class="text-center">' . self::scoreBadge($rRow['score'], (string) $rRow['confidence']) . '</td>'
+						. (isset($rRow['loop']['golive']) ? 'loop: golive sees the same pictures replayed' : ($rRow['loop']['kind'] === 'loop' ? 'loop: comes from this panel' : 'its server restreams this panel')) . '</span>' : '') . '</td>'
+				. '<td class="text-center">' . self::scoreBadge($rRow['score'], (string) $rRow['confidence'])
+					. (isset($rRow['score_before_cap']) ? '<br><small class="text-danger" title="golive found it sends in bursts ' . (int) $rRow['bursts'] . ' times: a few seconds of data, then nothing. Its score would be ' . (int) $rRow['score_before_cap'] . ', held at ' . GoliveSignals::BURST_CAP . '.">sends in bursts</small>' : '') . '</td>'
 				. '<td class="text-center">' . self::recent($rRecent[$rRow['index']] ?? null) . '</td>'
 				. '<td class="text-center">' . self::probes($rRow['probe'] ?? null) . '</td>'
 				. '<td class="text-center">' . (int) $rRow['starts'] . ' / ' . (int) $rRow['start_fails'] . '</td>'

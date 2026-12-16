@@ -235,6 +235,9 @@ final class LoopGuard {
 
 	/** One line for a page: what was found, in words. */
 	public static function describe(array $l): string {
+		if (isset($l['golive'])) {
+			return 'loop found by golive: the provider replays the same pictures' . ($l['golive'] !== '' ? ' (' . $l['golive'] . ')' : '') . '; open since ' . date('Y-m-d H:i', (int) $l['checked_at']);
+		}
 		return $l['kind'] === 'loop'
 			? 'loop: ' . $l['host'] . ' (' . $l['ip'] . ') pulls this very stream from this panel, through restreamer line ' . $l['line_name']
 			: 'its server ' . $l['host'] . ' (' . $l['ip'] . ') pulls other streams from this panel, through restreamer line ' . $l['line_name'] . ': a loop as soon as it pulls this one';
