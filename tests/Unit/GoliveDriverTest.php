@@ -227,4 +227,11 @@ PHP);
 		$this->assertTrue($d->available(77, 'golive://127.0.0.1:1/live.ts'), 'on demand: the engine checks the source itself, no second connection first');
 		$this->assertFalse($d->available(78, 'golive://127.0.0.1:1/live.ts'), 'always on: still probed');
 	}
+
+	public function testTheStreamLogNeverShowsTheProviderAccount(): void {
+		$C = \XcVm\Domain\Stream\StreamProcess::class;
+		$this->assertSame('golives://bandookk.example:443/…', $C::sourceForLog('golives://bandookk.example:443/worldtvPetrus/4Qvkjjnp3X/24703.ts'));
+		$this->assertSame('golive://1sn.example/…', $C::sourceForLog(' golive://1sn.example/live/user/pass/1.ts?token=x '));
+		$this->assertSame('(source)', $C::sourceForLog('not a url'));
+	}
 }

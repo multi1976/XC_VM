@@ -205,7 +205,7 @@ final class StreamProcessSourceDriverTest extends TestCase {
 		$this->assertTrue(StreamProcess::sourceAnswers(42, 'acmedash://p/c', []));
 		$this->driver->up = false;
 		$this->assertFalse(StreamProcess::sourceAnswers(42, 'acmedash://p/c', []));
-		$this->assertStringContainsString('reports acmedash://p/c unavailable', $this->errors());
+		$this->assertStringContainsString('reports acmedash://p/… unavailable', $this->errors());
 		$this->assertFalse(StreamProcess::sourceAnswers(42, 'otherdash://p/c', []), 'nobody reads it');
 		$this->assertFalse(self::call('driverAvailable', 42, 'transcoding is enabled', 'acmedash://p/c'));
 	}

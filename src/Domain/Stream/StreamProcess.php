@@ -1619,11 +1619,24 @@ class StreamProcess {
 			if ($rPick->available($rStreamID, $rSource)) {
 				return true;
 			}
-			self::noteProducer($rStreamID, 'source driver reports ' . $rSource . ' unavailable');
+			self::noteProducer($rStreamID, 'source driver reports ' . self::sourceForLog($rSource) . ' unavailable');
 		} catch (\Throwable $e) {
-			self::noteProducer($rStreamID, 'source ' . $rSource . ' skipped: ' . $e->getMessage());
+			self::noteProducer($rStreamID, 'source ' . self::sourceForLog($rSource) . ' skipped: ' . $e->getMessage());
 		}
 		return false;
+	}
+
+	/**
+	 * A source as the stream's log may show it: scheme, host and port only. Its
+	 * path and query carry the provider account (user, password, token), and the
+	 * log is read by every admin who opens the stream. PURE.
+	 */
+	public static function sourceForLog(string $rSource): string {
+		$rParts = parse_url(trim($rSource));
+		if (!is_array($rParts) || empty($rParts['host'])) {
+			return '(source)';
+		}
+		return ($rParts['scheme'] ?? '?') . '://' . $rParts['host'] . (isset($rParts['port']) ? ':' . $rParts['port'] : '') . '/…';
 	}
 
 	/**
