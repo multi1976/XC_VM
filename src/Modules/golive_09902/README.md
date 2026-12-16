@@ -204,14 +204,19 @@ and repairs a clock that is plainly wrong (`engine/clock.go`):
   answer, the engine goes straight back to the source it had. A channel watched
   all day stays on its backup until its next restart (06:00), which starts on
   source 1 anyway; an on-demand channel always starts on source 1.
-- **Held picture.** When the source sends nothing for 2 s (a drop, a reconnect,
+- **Held picture.** When the source sends nothing for 8 s (a drop, a reconnect,
   407, a switch), players get the last keyframe again once a second, with
   timestamps going on in real time, PAT/PMT and PCR, and AAC-LC silence when
   the sound is AAC (mono or stereo; other sound: picture only), in HLS and in
   the stream to the fanout. Players stay on the channel instead of giving up.
   When the source is back the segment is cut and marked as a discontinuity,
   like after any reconnect: `no data from the source for 2s: holding the last
-  picture` ... `source back after 6 s of held picture`. Nothing is decoded or
+  picture` ... `source back after 6 s of held picture`. Shorter gaps are the
+  player buffer's (0.8.1): a source that sends in bursts (2 s of data, 3 s of
+  nothing) loses no frame, it is only late, and holding its picture put its own
+  frames behind the held ones every few seconds. A hold over within 10 s doubles
+  the wait for the next one (up to 30 s; `the next hold waits 16s` in the log),
+  back to 8 s after 10 calm minutes. Nothing is decoded or
   encoded (the keyframe is the source's own access unit). `"no_hold": true` in
   the engine config turns it off.
 

@@ -26,7 +26,7 @@ func TestThePictureIsHeldWhileTheSourceIsAway(t *testing.T) {
 		case n == 1:
 			w.Header().Set("Content-Type", "video/mp2t")
 			_, _ = w.Write(ts[:half])
-			backAt.Store(time.Now().Add(6 * time.Second).UnixNano())
+			backAt.Store(time.Now().Add(13 * time.Second).UnixNano())
 		case time.Now().UnixNano() < backAt.Load():
 			w.WriteHeader(407) // the provider holds the line
 		case n < 100 && backAt.Load() > 0:
@@ -40,7 +40,7 @@ func TestThePictureIsHeldWhileTheSourceIsAway(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "c.json")
-	_ = os.WriteFile(cfg, []byte(`{"source":"`+srv.URL+`/l.ts","reconnect_sec":10}`), 0600)
+	_ = os.WriteFile(cfg, []byte(`{"source":"`+srv.URL+`/l.ts","reconnect_sec":20}`), 0600)
 	_ = runInit("", cfg, dir+"/8_.m3u8", dir+"/8_%d.ts", 4, 0, 30, 3, "", "")
 
 	pl, _ := os.ReadFile(dir + "/8_.m3u8")
@@ -71,5 +71,51 @@ func TestNoHeldPictureBeforeAKeyframe(t *testing.T) {
 	h := newHoldFrame()
 	if h.fill(time.Now()) != nil {
 		t.Fatal("nothing seen, nothing to hold")
+	}
+}
+
+// A source that sends in bursts (data, then a few seconds of nothing) is left
+// to the player's buffer: after a short hold the next one waits longer, and
+// the wait comes back down once the source is calm.
+func TestASourceSendingInBurstsIsNotHeldEveryFewSeconds(t *testing.T) {
+	seg := newSegmenter(4, func([]byte, float64, bool) error { return nil })
+	clock := time.Unix(1000, 0)
+	o := &output{seg: seg, prog: newProgress(""), now: func() time.Time { return clock }, stop: make(chan struct{}), after: holdAfter, hold: newHoldFrame()}
+	ts := sampleTS(t)
+	feed := func() {
+		for i := 0; i+pktSize <= len(ts); i += pktSize {
+			if err := o.write(ts[i : i+pktSize]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	feed()
+	clock = clock.Add(3 * time.Second)
+	o.holdTick()
+	if o.hold.filling {
+		t.Fatal("a 3 s gap is the player's buffer's, not a hold")
+	}
+	clock = clock.Add(6 * time.Second) // 9 s: held
+	o.holdTick()
+	if !o.hold.filling {
+		t.Fatal("9 s without data: the picture is held")
+	}
+	clock = clock.Add(2 * time.Second)
+	feed() // back after a short hold: a burst
+	if o.after != 2*holdAfter {
+		t.Fatalf("after a short hold the next waits twice as long, got %s", o.after)
+	}
+	clock = clock.Add(10 * time.Second)
+	o.holdTick()
+	if o.hold.filling {
+		t.Fatal("10 s is under the longer wait")
+	}
+	o.after = holdMaxAfter
+	o.holdEnd = clock
+	clock = clock.Add(holdCalm + time.Minute)
+	o.last = clock
+	o.holdTick()
+	if o.after != holdAfter {
+		t.Fatalf("calm again: back to %s, got %s", holdAfter, o.after)
 	}
 }

@@ -1,9 +1,9 @@
 package main
 
 // Hold the picture (0.8). When the source stops sending (a drop, a reconnect,
-// a switch to another source: from a second to tens of seconds), players that
-// get nothing give up and close the channel. golive keeps them on it: from
-// holdAfter without data it sends the last keyframe again once a second, with
+// a switch to another source: tens of seconds), players that get nothing give
+// up and close the channel. golive keeps them on it: from holdAfter (8 s;
+// longer for a source that sends in bursts) without data it sends the last keyframe again once a second, with
 // timestamps that go on in real time, and silent AAC frames when the sound is
 // AAC (other audio: picture only). PAT and PMT are repeated, the continuity
 // counters go on, the PCR follows. When the source is back, the HLS segment is
@@ -18,9 +18,18 @@ import (
 )
 
 const (
-	holdAfter   = 2 * time.Second // no data for this long: the picture is held
-	holdMaxPES  = 4 << 20         // a keyframe bigger than this is not kept
-	holdPCRLead = 45000           // the PCR runs this far (90 kHz) behind the frame it carries
+	// No data for this long: the picture is held. Shorter gaps are left to the
+	// player's buffer: a source that delivers in bursts (2 s of data, 3 s of
+	// nothing) loses no frame, it is only late, and holding its picture would
+	// put its own frames behind the held ones (0.8.1).
+	holdAfter = 8 * time.Second
+	// A hold over within holdShort was such a gap: the next hold waits twice
+	// as long, up to holdMaxAfter, back to holdAfter after holdCalm without one.
+	holdShort    = 10 * time.Second
+	holdMaxAfter = 30 * time.Second
+	holdCalm     = 10 * time.Minute
+	holdMaxPES   = 4 << 20 // a keyframe bigger than this is not kept
+	holdPCRLead  = 45000   // the PCR runs this far (90 kHz) behind the frame it carries
 )
 
 // silentAAC: one AAC-LC frame of silence (1024 samples), raw, by channel configuration.
@@ -324,10 +333,14 @@ type output struct {
 	held int // seconds held in this hold, for the log
 	stop chan struct{}
 	now  func() time.Time
+
+	after     time.Duration // the gap that starts a hold now (holdAfter, longer after short holds)
+	holdStart time.Time
+	holdEnd   time.Time
 }
 
 func newOutput(seg *segmenter, ing *ingestWriter, prog *progress, hold bool) *output {
-	o := &output{seg: seg, ing: ing, prog: prog, now: time.Now, stop: make(chan struct{})}
+	o := &output{seg: seg, ing: ing, prog: prog, now: time.Now, stop: make(chan struct{}), after: holdAfter}
 	if hold {
 		o.hold = newHoldFrame()
 		go o.holdLoop(250 * time.Millisecond)
@@ -343,7 +356,14 @@ func (o *output) write(p []byte) error {
 		if o.hold.filling {
 			o.hold.stop()
 			o.seg.discontinuity() // the held frames end the segment; the source starts the next one
-			logf("source back after %d s of held picture", o.held)
+			now := o.now()
+			if now.Sub(o.holdStart) < holdShort && o.after < holdMaxAfter {
+				o.after = min(o.after*2, holdMaxAfter)
+				logf("source back after %d s of held picture; it sends in bursts: the next hold waits %s", o.held, o.after)
+			} else {
+				logf("source back after %d s of held picture", o.held)
+			}
+			o.holdEnd = now
 			o.held = 0
 		}
 		o.hold.observe(p)
@@ -394,7 +414,10 @@ func (o *output) holdTick() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	now := o.now()
-	if o.last.IsZero() || now.Sub(o.last) < holdAfter {
+	if o.after > holdAfter && !o.holdEnd.IsZero() && now.Sub(o.holdEnd) > holdCalm {
+		o.after = holdAfter // calm again
+	}
+	if o.last.IsZero() || now.Sub(o.last) < o.after {
 		return
 	}
 	was := o.hold.filling
@@ -403,7 +426,8 @@ func (o *output) holdTick() {
 		return
 	}
 	if !was {
-		logf("no data from the source for %s: holding the last picture", holdAfter)
+		o.holdStart = now
+		logf("no data from the source for %s: holding the last picture", o.after)
 	}
 	o.held = o.hold.sent
 	for i := 0; i+pktSize <= len(pk); i += pktSize {
