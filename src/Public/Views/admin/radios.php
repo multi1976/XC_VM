@@ -232,7 +232,7 @@ LayoutRenderer::renderFooter('admin');
                     className: 'text-center',
                     render: function(d, t, row) {
                         if (d > 0 && canLive) {
-                            return '<a href="live_connections?stream_id=' + encodeURIComponent(row.id) + '&server_id=' + encodeURIComponent(row.server_col_id) + '" class="badge bg-label-info">' + d + '</a>';
+                            return '<a href="live_connections?stream_id=' + encodeURIComponent(row.id) + '&server_id=' + encodeURIComponent(row.server_col_id) + '" class="badge bg-label-info js-frame-link" data-title="<?= htmlspecialchars($language::get('live_connections'), ENT_QUOTES); ?>">' + d + '</a>';
                         }
                         return '<span class="badge bg-label-secondary">' + (d || 0) + '</span>';
                     }

@@ -125,6 +125,58 @@ $xmBare  = $xmSetup || isset($_GET['modal']);
     }, true);
 </script>
 
+<?php if (!$xmBare): ?>
+<!-- Shared page popup: a link with class "js-frame-link" opens its page (with
+     modal=1: no menu, no top bar) in this window instead of leaving the list;
+     the cross or Esc brings the list back as it was. Ctrl/middle click still
+     opens a new tab. Used by the connection counts (Manage Streams, Movies,
+     Series episodes, Radio, Created Channels, Lines). -->
+<div class="modal fade" id="xcFrameModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title mb-0" id="xcFrameModalTitle"></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-0">
+                <iframe id="xcFrameModalSrc" src="about:blank" style="width:100%;height:75vh;border:0"></iframe>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    (function() {
+        var modal = document.getElementById('xcFrameModal');
+        document.addEventListener('click', function(e) {
+            var link = e.target.closest && e.target.closest('a.js-frame-link');
+            if (!link || !window.bootstrap || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
+                return;
+            }
+            // Only pages of this panel open here (never javascript: or another site).
+            var url;
+            try {
+                url = new URL(link.getAttribute('href') || '', window.location.href);
+            } catch (err) {
+                return;
+            }
+            if (url.origin !== window.location.origin) {
+                return;
+            }
+            e.preventDefault();
+            url.searchParams.set('modal', '1');
+            document.getElementById('xcFrameModalTitle').textContent = link.getAttribute('data-title') || '';
+            document.getElementById('xcFrameModalSrc').src = url.href;
+            bootstrap.Modal.getOrCreateInstance(modal).show();
+        });
+        modal.addEventListener('hidden.bs.modal', function() {
+            document.getElementById('xcFrameModalSrc').src = 'about:blank';
+            // A page may refresh its table (a connection killed in the popup).
+            document.dispatchEvent(new CustomEvent('xc:frame-closed'));
+        });
+    })();
+</script>
+<?php endif; ?>
+
 <!-- Shared clear-logs modal (used by the topbar #btn-clear-logs on log pages) -->
 <div class="modal fade" id="xcClearLogsModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">

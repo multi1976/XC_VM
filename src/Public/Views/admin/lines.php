@@ -555,7 +555,7 @@ LayoutRenderer::renderFooter('admin');
                     className: 'text-center',
                     render: function(d, t, row) {
                         var badge = '<span class="badge bg-label-' + (d > 0 ? 'info' : 'secondary') + '">' + (d || 0) + '</span>';
-                        return (d > 0 && canLive) ? '<a href="live_connections?user_id=' + encodeURIComponent(row.id) + '">' + badge + '</a>' : badge;
+                        return (d > 0 && canLive) ? '<a href="live_connections?user_id=' + encodeURIComponent(row.id) + '" class="js-frame-link" data-title="<?= htmlspecialchars($language::get('live_connections'), ENT_QUOTES); ?>">' + badge + '</a>' : badge;
                     }
                 },
                 {
@@ -871,6 +871,10 @@ LayoutRenderer::renderFooter('admin');
         });
         jQuery('#lines-table tbody').on('click', '.js-finger', function() {
             openFrame(lang.fingerprint, 'fingerprint?id=' + encodeURIComponent(this.getAttribute('data-id')) + '&type=user&modal=1');
+        });
+        // The connections popup (footer.php) closed: a connection may have been killed there.
+        document.addEventListener('xc:frame-closed', function() {
+            table.ajax.reload(null, false);
         });
         frameModal.addEventListener('hidden.bs.modal', function() {
             document.getElementById('frame-src').src = 'about:blank';
