@@ -195,6 +195,9 @@ class TableController extends BaseAdminController {
 			case "bouquets_streams":
 				$this->handleBouquetsStreams($rReturn, $rStart, $rLimit, $rIsAPI);
 				return;
+			case "bouquets_category":
+				$this->handleBouquetsCategory();
+				return;
 			case "bouquets_vod":
 				$this->handleBouquetsVod($rReturn, $rStart, $rLimit, $rIsAPI);
 				return;
@@ -4200,6 +4203,40 @@ class TableController extends BaseAdminController {
 		}
 		echo json_encode($rReturn);
 		exit;
+	}
+
+	/**
+	 * Every item of one category for the bouquet editor's "Add / Remove category":
+	 * {"items": [[id, name], ...]}, the whole category, not a page of it.
+	 * kind: stream (live and created channels), movies, series, radios.
+	 */
+	private function handleBouquetsCategory() {
+		global $db, $rPermissions;
+		if (!$rPermissions["is_admin"] || !Authorization::check("adv", "bouquets")) {
+			exit;
+		}
+		$rCategoryID = (int) RequestManager::get("category_id");
+		$rQuery = self::bouquetCategoryQuery((string) RequestManager::get("kind"));
+		$rItems = [];
+		if ($rQuery !== null && $rCategoryID > 0 && $db->query($rQuery, (string) $rCategoryID)) {
+			foreach ($db->get_rows() ?: [] as $rRow) {
+				$rItems[] = [(int) $rRow["id"], (string) $rRow["name"]];
+			}
+		}
+		echo json_encode(["items" => $rItems]);
+		exit;
+	}
+
+	/** PURE: the query listing one category's items of a kind, or null for an unknown kind. */
+	public static function bouquetCategoryQuery(string $rKind): ?string {
+		$rTypes = ["stream" => "(`type` = 1 OR `type` = 3)", "movies" => "`type` = 2", "radios" => "`type` = 4"];
+		if ($rKind === "series") {
+			return "SELECT `id`, `title` AS `name` FROM `streams_series` WHERE JSON_CONTAINS(`category_id`, ?, '\$') ORDER BY `id` ASC;";
+		}
+		if (!isset($rTypes[$rKind])) {
+			return null;
+		}
+		return "SELECT `id`, `stream_display_name` AS `name` FROM `streams` WHERE " . $rTypes[$rKind] . " AND JSON_CONTAINS(`category_id`, ?, '\$') ORDER BY `id` ASC;";
 	}
 
 	private function handleBouquetsStreams($rReturn, $rStart, $rLimit, $rIsAPI) {

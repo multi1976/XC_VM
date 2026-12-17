@@ -75,7 +75,12 @@ $rPageLen = (int) ($rSettings['default_entries'] ?? 10) ?: 10;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end"><button type="button" onClick="toggleBouquets('datatable-stream')" class="btn btn-label-primary"><?= $language::get('toggle_page'); ?></button></div>
+                    <div class="d-flex flex-wrap justify-content-end gap-2">
+                        <button type="button" data-category="#category_id" onClick="applyCategory('stream', '#category_id', true)" class="bq-category btn btn-label-success" style="display:none"><?= $language::get('add_whole_category'); ?></button>
+                        <button type="button" data-category="#category_id" onClick="applyCategory('stream', '#category_id', false)" class="bq-category btn btn-label-warning" style="display:none"><?= $language::get('remove_whole_category'); ?></button>
+                        <button type="button" onClick="setBouquets('datatable-stream', true)" class="btn btn-label-primary"><?= $language::get('add_page'); ?></button>
+                        <button type="button" onClick="setBouquets('datatable-stream', false)" class="btn btn-label-secondary"><?= $language::get('remove_page'); ?></button>
+                    </div>
                 </div>
 
                 <!-- Movies -->
@@ -108,7 +113,12 @@ $rPageLen = (int) ($rSettings['default_entries'] ?? 10) ?: 10;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end"><button type="button" onClick="toggleBouquets('datatable-movies')" class="btn btn-label-primary"><?= $language::get('toggle_page'); ?></button></div>
+                    <div class="d-flex flex-wrap justify-content-end gap-2">
+                        <button type="button" data-category="#category_idv" onClick="applyCategory('movies', '#category_idv', true)" class="bq-category btn btn-label-success" style="display:none"><?= $language::get('add_whole_category'); ?></button>
+                        <button type="button" data-category="#category_idv" onClick="applyCategory('movies', '#category_idv', false)" class="bq-category btn btn-label-warning" style="display:none"><?= $language::get('remove_whole_category'); ?></button>
+                        <button type="button" onClick="setBouquets('datatable-movies', true)" class="btn btn-label-primary"><?= $language::get('add_page'); ?></button>
+                        <button type="button" onClick="setBouquets('datatable-movies', false)" class="btn btn-label-secondary"><?= $language::get('remove_page'); ?></button>
+                    </div>
                 </div>
 
                 <!-- Series -->
@@ -141,7 +151,12 @@ $rPageLen = (int) ($rSettings['default_entries'] ?? 10) ?: 10;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end"><button type="button" onClick="toggleBouquets('datatable-series')" class="btn btn-label-primary"><?= $language::get('toggle_page'); ?></button></div>
+                    <div class="d-flex flex-wrap justify-content-end gap-2">
+                        <button type="button" data-category="#category_ids" onClick="applyCategory('series', '#category_ids', true)" class="bq-category btn btn-label-success" style="display:none"><?= $language::get('add_whole_category'); ?></button>
+                        <button type="button" data-category="#category_ids" onClick="applyCategory('series', '#category_ids', false)" class="bq-category btn btn-label-warning" style="display:none"><?= $language::get('remove_whole_category'); ?></button>
+                        <button type="button" onClick="setBouquets('datatable-series', true)" class="btn btn-label-primary"><?= $language::get('add_page'); ?></button>
+                        <button type="button" onClick="setBouquets('datatable-series', false)" class="btn btn-label-secondary"><?= $language::get('remove_page'); ?></button>
+                    </div>
                 </div>
 
                 <!-- Radios -->
@@ -174,7 +189,12 @@ $rPageLen = (int) ($rSettings['default_entries'] ?? 10) ?: 10;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end"><button type="button" onClick="toggleBouquets('datatable-radios')" class="btn btn-label-primary"><?= $language::get('toggle_page'); ?></button></div>
+                    <div class="d-flex flex-wrap justify-content-end gap-2">
+                        <button type="button" data-category="#category_idr" onClick="applyCategory('radios', '#category_idr', true)" class="bq-category btn btn-label-success" style="display:none"><?= $language::get('add_whole_category'); ?></button>
+                        <button type="button" data-category="#category_idr" onClick="applyCategory('radios', '#category_idr', false)" class="bq-category btn btn-label-warning" style="display:none"><?= $language::get('remove_whole_category'); ?></button>
+                        <button type="button" onClick="setBouquets('datatable-radios', true)" class="btn btn-label-primary"><?= $language::get('add_page'); ?></button>
+                        <button type="button" onClick="setBouquets('datatable-radios', false)" class="btn btn-label-secondary"><?= $language::get('remove_page'); ?></button>
+                    </div>
                 </div>
 
                 <!-- Review -->
@@ -288,10 +308,12 @@ LayoutRenderer::renderFooter('admin');
         }
     }
 
-    function addRow(rID, rType) {
+    function addRow(rID, rType, rName) {
         var $ = window.jQuery;
         var rTable = $('#datatable-review').DataTable();
-        var rName = $($('#' + rType + '-' + rID).find('td')[1]).text();
+        if (rName === undefined) {
+            rName = $($('#' + rType + '-' + rID).find('td')[1]).text();
+        }
         var rButton = '<button type="button" class="btn-remove btn btn-sm btn-icon btn-label-warning" onClick="toggleBouquet(' + rID + ', \'' + rType + '\');"><i class="icon-base ti tabler-minus"></i></button>';
         // The row id is applied on draw via the review table's createdRow (the node
         // does not exist yet when adds are batched with draw deferred).
@@ -303,15 +325,64 @@ LayoutRenderer::renderFooter('admin');
         $('#datatable-review').DataTable().row('#' + rType + '-' + rID).remove();
     }
 
-    // Toggle every visible last-cell button in a picker table (select/deselect page).
-    function toggleBouquets(rPage) {
+    // Add (rAdd) or remove every row of the picker page shown; rows already so stay as they are.
+    function setBouquets(rPage, rAdd) {
         var $ = window.jQuery;
-        $('#' + rPage + ' tr').each(function() {
-            $(this).find('td:last-child button').filter(':visible').each(function() {
-                toggleBouquet($(this).data('id'), $(this).data('type'), false);
-            });
+        $('#' + rPage + ' tbody tr').each(function() {
+            var rButton = $(this).find('td:last-child ' + (rAdd ? '.btn-add' : '.btn-remove')).filter(':visible').first();
+            if (rButton.length) {
+                toggleBouquet(rButton.data('id'), rButton.data('type'), false);
+            }
         });
         $('#datatable-review').DataTable().draw(false);
+    }
+
+    // The picker tables by type, for applyCategory() to redraw (set when they are built).
+    var rPickers = {};
+
+    // Add or remove every item of the selected category: the whole category, asked
+    // from the server, not the page shown. Items already in (or out) stay as they are.
+    function applyCategory(rType, rSel, rAdd) {
+        var $ = window.jQuery;
+        var toast = window.xcToast || function() {};
+        var rCategory = parseInt($(rSel).val());
+        if (!(rCategory > 0)) {
+            return;
+        }
+        fetch('./table?id=bouquets_category&kind=' + encodeURIComponent(rType) + '&category_id=' + rCategory, {
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest'
+                }
+            })
+            .then(function(r) {
+                return r.json();
+            })
+            .then(function(d) {
+                var rCount = 0;
+                (d.items || []).forEach(function(rItem) {
+                    var rID = parseInt(rItem[0]);
+                    var rIn = rBouquet[rType].indexOf(rID) > -1;
+                    if (rAdd && !rIn) {
+                        rBouquet[rType].push(rID);
+                        addRow(rID, rType, rItem[1]);
+                        rCount++;
+                    } else if (!rAdd && rIn) {
+                        rBouquet[rType] = $.grep(rBouquet[rType], function(rValue) {
+                            return parseInt(rValue) != rID;
+                        });
+                        delRow(rID, rType);
+                        rCount++;
+                    }
+                });
+                $('#datatable-review').DataTable().draw(false);
+                if (rPickers[rType]) {
+                    rPickers[rType].ajax.reload(null, false);
+                }
+                toast((rAdd ? <?= json_encode($language::get('bouquet_items_added')); ?> : <?= json_encode($language::get('bouquet_items_removed')); ?>).replace('{n}', rCount), 'success');
+            })
+            .catch(function() {
+                toast(<?= json_encode($language::get('error_occured')); ?>, 'error');
+            });
     }
 
     (function() {
@@ -370,6 +441,12 @@ LayoutRenderer::renderFooter('admin');
             var rMoviesTable = buildPicker('datatable-movies', 'movies', 'bouquets_vod', '#category_idv');
             var rSeriesTable = buildPicker('datatable-series', 'series', 'bouquets_series', '#category_ids');
             var rRadiosTable = buildPicker('datatable-radios', 'radios', 'bouquets_radios', '#category_idr');
+            rPickers = {
+                stream: rStreamTable,
+                movies: rMoviesTable,
+                series: rSeriesTable,
+                radios: rRadiosTable
+            };
 
             $('#datatable-review').DataTable({
                 info: false,
@@ -421,6 +498,11 @@ LayoutRenderer::renderFooter('admin');
             });
             $('#radios_search').on('keyup', function() {
                 rRadiosTable.search($(this).val()).draw();
+            });
+
+            // The whole-category buttons show only while a category is chosen.
+            $('#category_id, #category_idv, #category_ids, #category_idr').on('select2:select change', function() {
+                $('.bq-category[data-category="#' + this.id + '"]').toggle(parseInt($(this).val()) > 0);
             });
 
             // "Next" advances to the following tab; hide it once the last tab is active.
