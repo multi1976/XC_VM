@@ -128,7 +128,7 @@ use XcVm\Domain\Vod\SeriesService;
                     </div>
                     <div class="xc-delete-bar mt-3">
                         <span class="xc-delete-count text-body-secondary small me-3"></span>
-                        <input name="submit_streams" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_streams'), ENT_QUOTES) ?>">
+                        <button name="submit_streams" type="submit" class="btn btn-danger"><i class="icon-base ti tabler-trash me-1"></i><?= htmlspecialchars((string) $language::get('delete_streams'), ENT_QUOTES) ?></button>
                     </div>
                 </form>
             </div>
@@ -197,7 +197,7 @@ use XcVm\Domain\Vod\SeriesService;
                     </div>
                     <div class="xc-delete-bar mt-3">
                         <span class="xc-delete-count text-body-secondary small me-3"></span>
-                        <input name="submit_movies" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_movies'), ENT_QUOTES) ?>">
+                        <button name="submit_movies" type="submit" class="btn btn-danger"><i class="icon-base ti tabler-trash me-1"></i><?= htmlspecialchars((string) $language::get('delete_movies'), ENT_QUOTES) ?></button>
                     </div>
                 </form>
             </div>
@@ -265,7 +265,7 @@ use XcVm\Domain\Vod\SeriesService;
                     </div>
                     <div class="xc-delete-bar mt-3">
                         <span class="xc-delete-count text-body-secondary small me-3"></span>
-                        <input name="submit_streams" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_stations'), ENT_QUOTES) ?>">
+                        <button name="submit_streams" type="submit" class="btn btn-danger"><i class="icon-base ti tabler-trash me-1"></i><?= htmlspecialchars((string) $language::get('delete_stations'), ENT_QUOTES) ?></button>
                     </div>
                 </form>
             </div>
@@ -331,7 +331,7 @@ use XcVm\Domain\Vod\SeriesService;
                     </div>
                     <div class="xc-delete-bar mt-3">
                         <span class="xc-delete-count text-body-secondary small me-3"></span>
-                        <input name="submit_episodes" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_episodes'), ENT_QUOTES) ?>">
+                        <button name="submit_episodes" type="submit" class="btn btn-danger"><i class="icon-base ti tabler-trash me-1"></i><?= htmlspecialchars((string) $language::get('delete_episodes'), ENT_QUOTES) ?></button>
                     </div>
                 </form>
             </div>
@@ -383,7 +383,7 @@ use XcVm\Domain\Vod\SeriesService;
                     </div>
                     <div class="xc-delete-bar mt-3">
                         <span class="xc-delete-count text-body-secondary small me-3"></span>
-                        <input name="submit_series" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_series'), ENT_QUOTES) ?>">
+                        <button name="submit_series" type="submit" class="btn btn-danger"><i class="icon-base ti tabler-trash me-1"></i><?= htmlspecialchars((string) $language::get('delete_series'), ENT_QUOTES) ?></button>
                     </div>
                 </form>
             </div>
@@ -443,7 +443,7 @@ use XcVm\Domain\Vod\SeriesService;
                     </div>
                     <div class="xc-delete-bar mt-3">
                         <span class="xc-delete-count text-body-secondary small me-3"></span>
-                        <input name="submit_lines" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_lines'), ENT_QUOTES) ?>">
+                        <button name="submit_lines" type="submit" class="btn btn-danger"><i class="icon-base ti tabler-trash me-1"></i><?= htmlspecialchars((string) $language::get('delete_lines'), ENT_QUOTES) ?></button>
                     </div>
                 </form>
             </div>
@@ -497,7 +497,7 @@ use XcVm\Domain\Vod\SeriesService;
                     </div>
                     <div class="xc-delete-bar mt-3">
                         <span class="xc-delete-count text-body-secondary small me-3"></span>
-                        <input name="submit_users" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_users'), ENT_QUOTES) ?>">
+                        <button name="submit_users" type="submit" class="btn btn-danger"><i class="icon-base ti tabler-trash me-1"></i><?= htmlspecialchars((string) $language::get('delete_users'), ENT_QUOTES) ?></button>
                     </div>
                 </form>
             </div>
@@ -556,7 +556,7 @@ use XcVm\Domain\Vod\SeriesService;
                     </div>
                     <div class="xc-delete-bar mt-3">
                         <span class="xc-delete-count text-body-secondary small me-3"></span>
-                        <input name="submit_mags" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_devices'), ENT_QUOTES) ?>">
+                        <button name="submit_mags" type="submit" class="btn btn-danger"><i class="icon-base ti tabler-trash me-1"></i><?= htmlspecialchars((string) $language::get('delete_devices'), ENT_QUOTES) ?></button>
                     </div>
                 </form>
             </div>
@@ -614,7 +614,7 @@ use XcVm\Domain\Vod\SeriesService;
                     </div>
                     <div class="xc-delete-bar mt-3">
                         <span class="xc-delete-count text-body-secondary small me-3"></span>
-                        <input name="submit_enigmas" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_devices'), ENT_QUOTES) ?>">
+                        <button name="submit_enigmas" type="submit" class="btn btn-danger"><i class="icon-base ti tabler-trash me-1"></i><?= htmlspecialchars((string) $language::get('delete_devices'), ENT_QUOTES) ?></button>
                     </div>
                 </form>
             </div>
@@ -965,7 +965,7 @@ LayoutRenderer::renderFooter('admin');
                     toast(emptyMsg, 'error');
                     return;
                 }
-                var what = (form.querySelector('[type="submit"]') || {}).value || '';
+                var what = ((form.querySelector('[type="submit"]') || {}).textContent || '').trim();
                 if (!window.confirm(MD_CONFIRM.replace('{what}', what).replace('{n}', arr.length.toLocaleString()))) {
                     return;
                 }
