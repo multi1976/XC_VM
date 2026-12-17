@@ -177,6 +177,39 @@ $xmBare  = $xmSetup || isset($_GET['modal']);
 </script>
 <?php endif; ?>
 
+<?php if (!$xmBare): ?>
+<!-- Long pages (a table of 1000 rows): one button goes to the bottom of the
+     page, and back to the top once past the middle. Shown only on a page
+     more than two windows long. -->
+<button type="button" id="xcScrollJump" class="btn btn-icon btn-primary rounded-pill shadow"
+    title="<?= htmlspecialchars($language::get('scroll_top_bottom'), ENT_QUOTES); ?>" aria-label="<?= htmlspecialchars($language::get('scroll_top_bottom'), ENT_QUOTES); ?>"
+    style="position:fixed;right:1.5rem;bottom:5.5rem;z-index:1080;display:none">
+    <i class="icon-base ti tabler-arrow-bar-to-down"></i>
+</button>
+<script>
+    (function() {
+        var btn = document.getElementById('xcScrollJump');
+        var icon = btn.querySelector('i');
+        var down = true;
+        function update() {
+            var doc = document.documentElement;
+            var long = doc.scrollHeight > window.innerHeight * 2;
+            btn.style.display = long ? '' : 'none';
+            down = window.scrollY + window.innerHeight / 2 < doc.scrollHeight / 2;
+            icon.className = 'icon-base ti ' + (down ? 'tabler-arrow-bar-to-down' : 'tabler-arrow-bar-to-up');
+        }
+        btn.addEventListener('click', function() {
+            window.scrollTo({ top: down ? document.documentElement.scrollHeight : 0, behavior: 'smooth' });
+        });
+        window.addEventListener('scroll', update, { passive: true });
+        window.addEventListener('resize', update);
+        // Tables fill after the page loads (ajax): look again now and then.
+        setInterval(update, 1000);
+        update();
+    })();
+</script>
+<?php endif; ?>
+
 <!-- Shared clear-logs modal (used by the topbar #btn-clear-logs on log pages) -->
 <div class="modal fade" id="xcClearLogsModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">

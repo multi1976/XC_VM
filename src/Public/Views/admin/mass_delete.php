@@ -17,6 +17,21 @@ use XcVm\Domain\Vod\SeriesService;
 
 ?>
 
+<style>
+    /* The delete button stays at the bottom of the window while the list scrolls. */
+    .xc-delete-bar {
+        position: sticky;
+        bottom: 0;
+        z-index: 5;
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        padding: .75rem 0;
+        background: var(--bs-paper-bg, var(--bs-body-bg));
+        border-top: 1px solid var(--bs-border-color);
+    }
+</style>
+
 <div class="d-flex align-items-center mb-4">
     <h4 class="mb-0"><?= $language::get('mass_delete'); ?></h4>
 </div>
@@ -111,8 +126,9 @@ use XcVm\Domain\Vod\SeriesService;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end mt-3">
-                        <input name="submit_streams" type="submit" class="btn btn-primary" value="<?= htmlspecialchars((string) $language::get('delete_streams'), ENT_QUOTES) ?>">
+                    <div class="xc-delete-bar mt-3">
+                        <span class="xc-delete-count text-body-secondary small me-3"></span>
+                        <input name="submit_streams" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_streams'), ENT_QUOTES) ?>">
                     </div>
                 </form>
             </div>
@@ -179,8 +195,9 @@ use XcVm\Domain\Vod\SeriesService;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end mt-3">
-                        <input name="submit_movies" type="submit" class="btn btn-primary" value="<?= htmlspecialchars((string) $language::get('delete_movies'), ENT_QUOTES) ?>">
+                    <div class="xc-delete-bar mt-3">
+                        <span class="xc-delete-count text-body-secondary small me-3"></span>
+                        <input name="submit_movies" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_movies'), ENT_QUOTES) ?>">
                     </div>
                 </form>
             </div>
@@ -246,8 +263,9 @@ use XcVm\Domain\Vod\SeriesService;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end mt-3">
-                        <input name="submit_streams" type="submit" class="btn btn-primary" value="<?= htmlspecialchars((string) $language::get('delete_stations'), ENT_QUOTES) ?>">
+                    <div class="xc-delete-bar mt-3">
+                        <span class="xc-delete-count text-body-secondary small me-3"></span>
+                        <input name="submit_streams" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_stations'), ENT_QUOTES) ?>">
                     </div>
                 </form>
             </div>
@@ -311,8 +329,9 @@ use XcVm\Domain\Vod\SeriesService;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end mt-3">
-                        <input name="submit_episodes" type="submit" class="btn btn-primary" value="<?= htmlspecialchars((string) $language::get('delete_episodes'), ENT_QUOTES) ?>">
+                    <div class="xc-delete-bar mt-3">
+                        <span class="xc-delete-count text-body-secondary small me-3"></span>
+                        <input name="submit_episodes" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_episodes'), ENT_QUOTES) ?>">
                     </div>
                 </form>
             </div>
@@ -362,8 +381,9 @@ use XcVm\Domain\Vod\SeriesService;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end mt-3">
-                        <input name="submit_series" type="submit" class="btn btn-primary" value="<?= htmlspecialchars((string) $language::get('delete_series'), ENT_QUOTES) ?>">
+                    <div class="xc-delete-bar mt-3">
+                        <span class="xc-delete-count text-body-secondary small me-3"></span>
+                        <input name="submit_series" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_series'), ENT_QUOTES) ?>">
                     </div>
                 </form>
             </div>
@@ -421,8 +441,9 @@ use XcVm\Domain\Vod\SeriesService;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end mt-3">
-                        <input name="submit_lines" type="submit" class="btn btn-primary" value="<?= htmlspecialchars((string) $language::get('delete_lines'), ENT_QUOTES) ?>">
+                    <div class="xc-delete-bar mt-3">
+                        <span class="xc-delete-count text-body-secondary small me-3"></span>
+                        <input name="submit_lines" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_lines'), ENT_QUOTES) ?>">
                     </div>
                 </form>
             </div>
@@ -474,8 +495,9 @@ use XcVm\Domain\Vod\SeriesService;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end mt-3">
-                        <input name="submit_users" type="submit" class="btn btn-primary" value="<?= htmlspecialchars((string) $language::get('delete_users'), ENT_QUOTES) ?>">
+                    <div class="xc-delete-bar mt-3">
+                        <span class="xc-delete-count text-body-secondary small me-3"></span>
+                        <input name="submit_users" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_users'), ENT_QUOTES) ?>">
                     </div>
                 </form>
             </div>
@@ -532,8 +554,9 @@ use XcVm\Domain\Vod\SeriesService;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end mt-3">
-                        <input name="submit_mags" type="submit" class="btn btn-primary" value="<?= htmlspecialchars((string) $language::get('delete_devices'), ENT_QUOTES) ?>">
+                    <div class="xc-delete-bar mt-3">
+                        <span class="xc-delete-count text-body-secondary small me-3"></span>
+                        <input name="submit_mags" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_devices'), ENT_QUOTES) ?>">
                     </div>
                 </form>
             </div>
@@ -589,8 +612,9 @@ use XcVm\Domain\Vod\SeriesService;
                             <tbody></tbody>
                         </table>
                     </div>
-                    <div class="text-end mt-3">
-                        <input name="submit_enigmas" type="submit" class="btn btn-primary" value="<?= htmlspecialchars((string) $language::get('delete_devices'), ENT_QUOTES) ?>">
+                    <div class="xc-delete-bar mt-3">
+                        <span class="xc-delete-count text-body-secondary small me-3"></span>
+                        <input name="submit_enigmas" type="submit" class="btn btn-danger" value="<?= htmlspecialchars((string) $language::get('delete_devices'), ENT_QUOTES) ?>">
                     </div>
                 </form>
             </div>
@@ -624,6 +648,8 @@ LayoutRenderer::renderFooter('admin');
         window.rEnigmas = window.rEnigmas || [];
 
         var PAGE_LEN = <?= (intval($rSettings['default_entries']) ?: 10) ?>;
+        var MD_SELECTED = <?= json_encode($language::get('mass_delete_selected')) ?>;
+        var MD_CONFIRM = <?= json_encode($language::get('mass_delete_confirm')) ?>;
 
         function val(id) {
             var el = document.getElementById(id);
@@ -924,12 +950,30 @@ LayoutRenderer::renderFooter('admin');
             if (!form) {
                 return;
             }
+            // The bar at the bottom of the tab shows how many rows are chosen.
+            var count = form.querySelector('.xc-delete-count');
+            var shown = -1;
+            setInterval(function() {
+                if (count && shown !== arr.length) {
+                    shown = arr.length;
+                    count.textContent = shown > 0 ? MD_SELECTED.replace('{n}', shown.toLocaleString()) : '';
+                }
+            }, 300);
             form.addEventListener('submit', function(e) {
                 e.preventDefault();
                 if (arr.length === 0) {
                     toast(emptyMsg, 'error');
                     return;
                 }
+                var what = (form.querySelector('[type="submit"]') || {}).value || '';
+                if (!window.confirm(MD_CONFIRM.replace('{what}', what).replace('{n}', arr.length.toLocaleString()))) {
+                    return;
+                }
+                // Come back to this tab after the reload, not to Streams.
+                var pane = form.closest('.tab-pane');
+                try {
+                    sessionStorage.setItem('xcMassDeleteTab', pane ? pane.id : '');
+                } catch (err) {}
                 document.getElementById(hiddenId).value = JSON.stringify(arr);
                 var btn = form.querySelector('[type="submit"]');
                 if (btn) {
@@ -1431,6 +1475,15 @@ LayoutRenderer::renderFooter('admin');
                 reload: ['#enigma_reseller_search', '#enigma_filter']
             });
 
+            // After a delete the page reloads: open the tab the delete came from.
+            try {
+                var rTab = sessionStorage.getItem('xcMassDeleteTab');
+                sessionStorage.removeItem('xcMassDeleteTab');
+                var rTabBtn = rTab ? document.querySelector('[data-bs-target="#' + rTab + '"]') : null;
+                if (rTabBtn && window.bootstrap) {
+                    bootstrap.Tab.getOrCreateInstance(rTabBtn).show();
+                }
+            } catch (err) {}
             wireSubmit('stream_form', 'streams', window.rStreams, 'mass_delete_streams', <?= json_encode($language::get('mass_delete_message_6')) ?>);
             wireSubmit('movie_form', 'movies', window.rMovies, 'mass_delete_movies', <?= json_encode($language::get('mass_delete_message_7')) ?>);
             wireSubmit('radio_form', 'radios', window.rRadios, 'mass_delete_radios', <?= json_encode($language::get('mass_delete_message_11')) ?>);
