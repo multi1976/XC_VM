@@ -14,7 +14,14 @@ use XcVm\Infrastructure\Database\DatabaseAware;
  *   2. backups never on air get a profile: which group of the stream they
  *      belong to, so a drop can fall back on one players need not
  *      re-initialise for (once per PROFILE_EVERY_SEC, only for streams that
- *      have been on air in the last week: those viewers watch).
+ *      have been on air in the last week: those viewers watch);
+ *   3. (0.12.0, the request of 17 December 2026) every backup of a golive
+ *      channel (one with a golive:// or golives:// source) that has no
+ *      profile yet, whether the channel was on air this week or not and
+ *      whether it has a score or not: golive switches only to a source whose
+ *      video codec it knows (source_health_scores), so a backup without a
+ *      profile is no backup to it. Tried again every GOLIVE_EVERY_SEC until
+ *      one probe gives a profile; after the proposed ones, before the rest.
  *
  * Never the source on air. On a provider account a live stream is using only
  * when the provider's API, freshly asked, leaves a connection to spare (the
@@ -34,6 +41,9 @@ final class AutoProbe {
 	public const BUDGET_SEC = 60;
 	public const PROPOSED_EVERY_SEC = 2 * 3600;
 	public const PROFILE_EVERY_SEC = 24 * 3600;
+	public const GOLIVE_EVERY_SEC = 6 * 3600;
+	/** Order in which candidates are probed. */
+	private const RANK = ['proposed' => 0, 'golive' => 1, 'profile' => 2];
 
 	/** @return int probes made */
 	public static function run(int $rNow, string $rProbe, string $rFfmpeg): int {
@@ -74,7 +84,7 @@ final class AutoProbe {
 				$rBusyLogins[$rLogin] = true;
 			}
 		}
-		usort($rCandidates, static fn (array $a, array $b): int => [$a['why'] === 'proposed' ? 0 : 1, $a['last']] <=> [$b['why'] === 'proposed' ? 0 : 1, $b['last']]);
+		usort($rCandidates, static fn (array $a, array $b): int => [self::RANK[$a['why']] ?? 9, $a['last']] <=> [self::RANK[$b['why']] ?? 9, $b['last']]);
 		$rOut = [];
 		$rTaken = [];
 		foreach ($rCandidates as $c) {
@@ -106,7 +116,9 @@ final class AutoProbe {
 		}
 		// 2. Sources with no profile yet, in streams viewers watched this week.
 		$rWatched = array_map('intval', self::db()->fetchColumn('SELECT DISTINCT `stream_id` FROM `source_health_profiles` WHERE `last_seen` >= ?', $rNow - 7 * 86400) ?: []);
-		$rIDs = array_values(array_unique(array_merge(array_keys($rWant), $rWatched)));
+		// 3. golive channels: every backup without a profile.
+		$rGolive = array_map('intval', self::db()->fetchColumn("SELECT `id` FROM `streams` WHERE `type` = 1 AND `stream_source` LIKE '%golive%'") ?: []);
+		$rIDs = array_values(array_unique(array_merge(array_keys($rWant), $rWatched, $rGolive)));
 		if ($rIDs === []) {
 			return [];
 		}
@@ -117,7 +129,8 @@ final class AutoProbe {
 			if (count($rSources) < 2) {
 				continue;
 			}
-			$rProfiles = isset($rWant[$rID]) || in_array($rID, $rWatched, true) ? AutoRank::profiles($rID) : [];
+			$rIsGolive = in_array($rID, $rGolive, true) && self::isGolive($rSources);
+			$rProfiles = isset($rWant[$rID]) || in_array($rID, $rWatched, true) || $rIsGolive ? AutoRank::profiles($rID) : [];
 			foreach ($rSources as $rSource) {
 				$rHash = SourceProber::key($rSource);
 				if (isset($rSeen[$rID . ':' . $rHash])) {
@@ -127,6 +140,9 @@ final class AutoProbe {
 				if (isset($rWant[$rID][$rHash])) {
 					$rOut[] = ['stream_id' => $rID, 'source' => $rSource, 'why' => 'proposed', 'every' => self::PROPOSED_EVERY_SEC, 'last' => $rLastAt];
 					$rSeen[$rID . ':' . $rHash] = true;
+				} elseif ($rIsGolive && !isset($rProfiles[$rHash])) {
+					$rOut[] = ['stream_id' => $rID, 'source' => $rSource, 'why' => 'golive', 'every' => self::GOLIVE_EVERY_SEC, 'last' => $rLastAt];
+					$rSeen[$rID . ':' . $rHash] = true;
 				} elseif (in_array($rID, $rWatched, true) && !isset($rProfiles[$rHash])) {
 					$rOut[] = ['stream_id' => $rID, 'source' => $rSource, 'why' => 'profile', 'every' => self::PROFILE_EVERY_SEC, 'last' => $rLastAt];
 					$rSeen[$rID . ':' . $rHash] = true;
@@ -134,5 +150,15 @@ final class AutoProbe {
 			}
 		}
 		return $rOut;
+	}
+
+	/** Is this a golive channel: one of its sources is golive:// or golives://. PURE. @param list<string> $rSources */
+	public static function isGolive(array $rSources): bool {
+		foreach ($rSources as $rSource) {
+			if (in_array(strtolower((string) parse_url(trim((string) $rSource), PHP_URL_SCHEME)), ['golive', 'golives'], true)) {
+				return true;
+			}
+		}
+		return false;
 	}
 }

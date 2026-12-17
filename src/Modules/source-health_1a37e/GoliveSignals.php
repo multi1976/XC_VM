@@ -24,10 +24,19 @@ use XcVm\Infrastructure\Database\DatabaseAware;
  *    still open (table golive_loops) makes N count as off, like a loop found
  *    by LoopGuard;
  *  - "[golive]" lines of the stream's errors, set against the source golive
- *    was on at the time: a held picture and a failed reconnect (the provider
- *    closing the connection, HTTP 407 every few minutes) are quality issues;
- *    "it sends in bursts" is one too, and from BURST_MIN of them in the window
- *    the source's score is held at BURST_CAP at most.
+ *    was on at the time (the line's own time stamp): a failed reconnect (the
+ *    provider closing the connection, HTTP 407 every few minutes) is a
+ *    quality issue; "it sends in bursts" is one too, and from BURST_MIN of
+ *    them in the window the source's score is held at BURST_CAP at most;
+ *  - a held picture (0.12.0, the request of 17 December 2026) counts by how
+ *    long the picture was missing: the wait before golive held it ("no data
+ *    from the source for 8s") plus how long it held ("source back after N s
+ *    of held picture"). Under HOLD_MINOR_SEC the player's buffer covers it
+ *    and it is not counted (golive 0.8.0 held after 2 s and wrote hundreds of
+ *    these a day for a source that worked); up to HOLD_OUTAGE_SEC it is a
+ *    small issue, at most one an hour (the calculator's HOLD), so a source
+ *    with many short holds does not fall below one that stays away for
+ *    minutes; from HOLD_OUTAGE_SEC it is an outage, an incident like a drop.
  *
  * "source N" is the N-th source of the stream's list, as the panel lists it
  * now. Without golive (no table, no such lines) nothing changes.
@@ -44,6 +53,17 @@ final class GoliveSignals {
 	/** golive left the source: a failure that is always an incident of its own (golive switches at once; nothing to merge). */
 	public const FAILED = 'GOLIVE_FAILED';
 	public const BURST = 'GOLIVE_BURST';
+	/** A held picture of HOLD_MINOR_SEC..HOLD_OUTAGE_SEC: a small issue, at most one an hour per source. */
+	public const HOLD = 'GOLIVE_HOLD';
+	/** A held picture from HOLD_OUTAGE_SEC: an incident; the run goes on (golive held it, the channel did not drop). */
+	public const OUTAGE = 'GOLIVE_OUTAGE';
+
+	/** Seconds without new pictures the player's buffer covers: not counted. */
+	public const HOLD_MINOR_SEC = 10;
+	/** Seconds without new pictures from which a hold counts as an outage. */
+	public const HOLD_OUTAGE_SEC = 30;
+	/** golive's wait before it holds, when the line saying so is missing (0.8.1 and later start at 8 s). */
+	private const HOLD_WAIT_SEC = 8;
 
 	/**
 	 * The stream's events with golive's records turned into the calculator's. PURE.
@@ -78,27 +98,63 @@ final class GoliveSignals {
 			}
 			$rOut[] = ['server_id' => $rServer, 'action' => $rAction, 'source' => $rText, 'date' => $rDate];
 		}
+		$rWait = [];   // per server: how long golive waited before the hold now going on
 		foreach ($rErrors as $r) {
-			$rKind = self::kind((string) $r['error']);
+			$rLine = (string) $r['error'];
+			$rServer = (int) $r['server_id'];
+			$rDate = SourceHealthCalculator::lineTime($rLine, (int) $r['date']);
+			if (str_contains($rLine, '[golive]') && preg_match('/no data from the source for ([\dms.]+): holding the last picture/', $rLine, $m) === 1) {
+				$rWait[$rServer] = self::seconds($m[1]);
+				continue;
+			}
+			if (str_contains($rLine, '[golive]') && preg_match('/source back after (\d+) s of held picture/', $rLine, $m) === 1) {
+				$rGap = ($rWait[$rServer] ?? self::HOLD_WAIT_SEC) + (int) $m[1];
+				unset($rWait[$rServer]);
+				$rKind = str_contains($rLine, 'it sends in bursts') ? self::BURST : self::holdKind($rGap);
+				if ($rKind !== null) {
+					$rOut[] = ['server_id' => $rServer, 'action' => $rKind, 'source' => '', 'date' => $rDate, 'held' => $rGap];   // the source on air then
+				}
+				continue;
+			}
+			$rKind = self::kind($rLine);
 			if ($rKind !== null) {
-				$rOut[] = ['server_id' => (int) $r['server_id'], 'action' => $rKind, 'source' => '', 'date' => (int) $r['date']];   // the source on air then
+				$rOut[] = ['server_id' => $rServer, 'action' => $rKind, 'source' => '', 'date' => $rDate];
 			}
 		}
 		usort($rOut, static fn (array $a, array $b): int => $a['date'] <=> $b['date']);   // stable: a switch keeps its failure before its start
 		return $rOut;
 	}
 
-	/** What a line of the errors says of golive's source, or null. PURE. */
+	/** What a line of the errors says of golive's source, or null; a held picture is weighed by translate(). PURE. */
 	public static function kind(string $rLine): ?string {
 		if (!str_contains($rLine, '[golive]')) {
 			return null;
 		}
 		return match (true) {
 			str_contains($rLine, 'it sends in bursts')                                  => self::BURST,
-			str_contains($rLine, 'holding the last picture')                            => self::ISSUE,
 			(bool) preg_match('/reconnect failed: source answered HTTP 4\d\d/', $rLine) => self::ISSUE,
 			default                                                                     => null,
 		};
+	}
+
+	/** What a hold of $rGap seconds without new pictures counts as, or null. PURE. */
+	public static function holdKind(int $rGap): ?string {
+		return match (true) {
+			$rGap < self::HOLD_MINOR_SEC  => null,
+			$rGap < self::HOLD_OUTAGE_SEC => self::HOLD,
+			default                       => self::OUTAGE,
+		};
+	}
+
+	/** Seconds of a Go duration as golive writes it ("8s", "2s", "1m30s"). PURE. */
+	private static function seconds(string $rDuration): int {
+		$rSec = 0.0;
+		if (preg_match_all('/([\d.]+)(ms|m|s)/', $rDuration, $m, PREG_SET_ORDER) > 0) {
+			foreach ($m as [, $n, $u]) {
+				$rSec += (float) $n * ['ms' => 0.001, 's' => 1, 'm' => 60][$u];
+			}
+		}
+		return (int) round($rSec);
 	}
 
 	/** The cap a source that sends in bursts gets, applied to computed rows. PURE. @param list<array<string, mixed>> $rRows */
@@ -116,7 +172,7 @@ final class GoliveSignals {
 	/** @return list<array{server_id:int, date:int, error:string}> golive's lines of the stream since $rFrom */
 	public static function errors(int $rStreamID, int $rFrom): array {
 		try {
-			return self::db()->fetchAll("SELECT `server_id`, `date`, `error` FROM `streams_errors` WHERE `stream_id` = ? AND `date` >= ? AND `error` LIKE '%[golive]%' ORDER BY `date` LIMIT 20000", $rStreamID, $rFrom) ?: [];
+			return self::db()->fetchAll("SELECT `server_id`, `date`, `error` FROM `streams_errors` WHERE `stream_id` = ? AND `date` >= ? AND `error` LIKE '%[golive]%' ORDER BY `date`, `id` LIMIT 20000", $rStreamID, $rFrom) ?: [];
 		} catch (\Throwable) {
 			return [];
 		}

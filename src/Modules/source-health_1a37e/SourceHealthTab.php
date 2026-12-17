@@ -338,7 +338,8 @@ final class SourceHealthTab {
 					. (($rRow['loop'] ?? null) !== null ? '<br><span class="badge ' . ($rRow['loop']['kind'] === 'loop' ? 'bg-danger' : 'bg-label-warning') . ' text-wrap" title="' . $h(LoopGuard::describe($rRow['loop'])) . '">'
 						. (isset($rRow['loop']['golive']) ? 'loop: golive sees the same pictures replayed' : ($rRow['loop']['kind'] === 'loop' ? 'loop: comes from this panel' : 'its server restreams this panel')) . '</span>' : '') . '</td>'
 				. '<td class="text-center">' . self::scoreBadge($rRow['score'], (string) $rRow['confidence'])
-					. (isset($rRow['score_before_cap']) ? '<br><small class="text-danger" title="golive found it sends in bursts ' . (int) $rRow['bursts'] . ' times: a few seconds of data, then nothing. Its score would be ' . (int) $rRow['score_before_cap'] . ', held at ' . GoliveSignals::BURST_CAP . '.">sends in bursts</small>' : '') . '</td>'
+					. (isset($rRow['score_before_cap']) ? '<br><small class="text-danger" title="golive found it sends in bursts ' . (int) $rRow['bursts'] . ' times: a few seconds of data, then nothing. Its score would be ' . (int) $rRow['score_before_cap'] . ', held at ' . GoliveSignals::BURST_CAP . '.">sends in bursts</small>' : '')
+					. ((int) ($rRow['holds'] ?? 0) > 0 ? '<br><small class="text-muted" title="Times golive held the last picture ' . GoliveSignals::HOLD_MINOR_SEC . ' s or more (shorter ones the player\'s buffer covers and are not counted). Up to ' . GoliveSignals::HOLD_OUTAGE_SEC . ' s: a small issue, one an hour at most. From ' . GoliveSignals::HOLD_OUTAGE_SEC . ' s: an incident.">held ' . (int) $rRow['holds'] . '&times;, ' . (int) $rRow['held_sec'] . ' s</small>' : '') . '</td>'
 				. '<td class="text-center">' . self::recent($rRecent[$rRow['index']] ?? null) . '</td>'
 				. '<td class="text-center">' . self::probes($rRow['probe'] ?? null) . '</td>'
 				. '<td class="text-center">' . (int) $rRow['starts'] . ' / ' . (int) $rRow['start_fails'] . '</td>'

@@ -88,6 +88,9 @@ final class SourceHealthCalculator {
 				}
 				continue;
 			}
+			if (!$rInWindow && in_array($rAction, [GoliveSignals::ISSUE, GoliveSignals::BURST, GoliveSignals::HOLD, GoliveSignals::OUTAGE], true)) {
+				continue; // a golive line stamped just before the window says nothing of which run was open
+			}
 			if (!$rInWindow) {
 				// Only a run-opening event matters from before the window: it seeds the
 				// run that was on air when the window opened. Anything else there
@@ -150,6 +153,24 @@ final class SourceHealthCalculator {
 					if (isset($rStats[$rBad])) {
 						$rStats[$rBad]['quality_issues']++;
 						$rStats[$rBad]['bursts']++;
+					}
+					break;
+
+				case $rAction === GoliveSignals::HOLD:     // golive held the picture 10–30 s: a small issue, one an hour at most
+				case $rAction === GoliveSignals::OUTAGE:   // 30 s or more without new pictures: an outage, though the run goes on
+					$rBad = $rSrc !== '' ? $rSrc : ($rRun['src'] ?? '');
+					if (!isset($rStats[$rBad])) {
+						break;
+					}
+					$rStats[$rBad]['holds']++;
+					$rStats[$rBad]['held_sec'] += (int) ($rEvent['held'] ?? 0);
+					if ($rAction === GoliveSignals::OUTAGE) {
+						$rStats[$rBad]['incidents']++;
+						$rStats[$rBad]['incident_times'][] = $rTime;
+						$rStats[$rBad]['last_failure'] = max($rStats[$rBad]['last_failure'], $rTime);
+					} elseif (!isset($rStats[$rBad]['hold_hours'][intdiv($rTime, 3600)])) {
+						$rStats[$rBad]['hold_hours'][intdiv($rTime, 3600)] = true;
+						$rStats[$rBad]['quality_issues']++;
 					}
 					break;
 
@@ -655,7 +676,7 @@ final class SourceHealthCalculator {
 		return [
 			'index' => $rIndex, 'source' => $rSource,
 			'starts' => 0, 'start_fails' => 0, 'failures' => 0, 'incidents' => 0, 'incident_times' => [], 'start_fail_times' => [], 'run_lengths' => [], 'recoveries' => [], 'moved_away' => 0, 'moved' => [], 'last_drop' => 0,
-			'quality_issues' => 0, 'switched_away' => 0, 'bursts' => 0,
+			'quality_issues' => 0, 'switched_away' => 0, 'bursts' => 0, 'holds' => 0, 'held_sec' => 0, 'hold_hours' => [],
 			'uptime_sec' => 0, 'last_active' => 0, 'last_failure' => 0,
 			'running' => false, 'score' => null, 'confidence' => 'none',
 		];
