@@ -215,13 +215,15 @@ and repairs a clock that is plainly wrong (`engine/clock.go`):
   the sound is AAC (mono or stereo; other sound: picture only), in HLS and in
   the stream to the fanout. Players stay on the channel instead of giving up.
   When the source is back the segment is cut and marked as a discontinuity,
-  like after any reconnect: `no data from the source for 2s: holding the last
+  like after any reconnect: `no data from the source for 8s: holding the last
   picture` ... `source back after 6 s of held picture`. Shorter gaps are the
   player buffer's (0.8.1): a source that sends in bursts (2 s of data, 3 s of
   nothing) loses no frame, it is only late, and holding its picture put its own
   frames behind the held ones every few seconds. A hold over within 10 s doubles
   the wait for the next one (up to 30 s; `the next hold waits 16s` in the log),
-  back to 8 s after 10 calm minutes. Nothing is decoded or
+  back to 8 s after 10 calm minutes. Only a short hold that comes again within
+  10 minutes of the last one says `it sends in bursts` (0.8.3): Source Health
+  counts that line, and one short gap in hours is not a bursty source. Nothing is decoded or
   encoded (the keyframe is the source's own access unit). `"no_hold": true` in
   the engine config turns it off.
 

@@ -119,3 +119,37 @@ func TestASourceSendingInBurstsIsNotHeldEveryFewSeconds(t *testing.T) {
 		t.Fatalf("calm again: back to %s, got %s", holdAfter, o.after)
 	}
 }
+
+// 0.8.3: one short hold is not "a source that sends in bursts": Source Health
+// counts that line (three of them keep a source out), so it is written only
+// when a short hold comes again within holdCalm of the last one.
+func TestOnlyARepeatedShortHoldSaysTheSourceSendsInBursts(t *testing.T) {
+	clock := time.Unix(1000, 0)
+	o := &output{after: holdAfter}
+	short := func() string {
+		o.holdStart = clock
+		o.held = 2
+		clock = clock.Add(3 * time.Second)
+		return o.holdOver(clock)
+	}
+	if l := short(); strings.Contains(l, "bursts") || !strings.Contains(l, "the next hold waits 16s") {
+		t.Fatalf("first short hold: %q", l)
+	}
+	clock = clock.Add(5 * time.Minute)
+	if l := short(); !strings.Contains(l, "it sends in bursts: the next hold waits 30s") {
+		t.Fatalf("again within 10 min: %q", l)
+	}
+	// hours later, back at the normal wait: a lone short hold again
+	o.after = holdAfter
+	clock = clock.Add(3 * time.Hour)
+	if l := short(); strings.Contains(l, "bursts") {
+		t.Fatalf("a lone short hold hours later: %q", l)
+	}
+	// a long hold says nothing about bursts and keeps the wait
+	o.holdStart = clock
+	o.held = 40
+	clock = clock.Add(45 * time.Second)
+	if l := o.holdOver(clock); l != "source back after 40 s of held picture" || o.after != 2*holdAfter {
+		t.Fatalf("long hold: %q, after %s", l, o.after)
+	}
+}

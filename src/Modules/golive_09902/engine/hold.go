@@ -13,6 +13,7 @@ package main
 // whole access unit, with its SPS/PPS), only the PES header is new.
 
 import (
+	"fmt"
 	"sync"
 	"time"
 )
@@ -337,6 +338,7 @@ type output struct {
 	after     time.Duration // the gap that starts a hold now (holdAfter, longer after short holds)
 	holdStart time.Time
 	holdEnd   time.Time
+	shortAt   time.Time // the end of the last short hold (0.8.3: "in bursts" only when one comes again)
 }
 
 func newOutput(seg *segmenter, ing *ingestWriter, prog *progress, hold bool) *output {
@@ -348,6 +350,28 @@ func newOutput(seg *segmenter, ing *ingestWriter, prog *progress, hold bool) *ou
 	return o
 }
 
+// holdOver: the line logged when the source is back, and the wait before the
+// next hold. A short hold makes the next one wait twice as long; only a short
+// hold that comes again within holdCalm of the last one says "it sends in
+// bursts" (0.8.3): Source Health counts that line, and one short gap in hours
+// is not a source that sends in bursts.
+func (o *output) holdOver(now time.Time) string {
+	line := fmt.Sprintf("source back after %d s of held picture", o.held)
+	if now.Sub(o.holdStart) >= holdShort {
+		return line
+	}
+	again := !o.shortAt.IsZero() && now.Sub(o.shortAt) <= holdCalm
+	o.shortAt = now
+	if o.after >= holdMaxAfter {
+		return line
+	}
+	o.after = min(o.after*2, holdMaxAfter)
+	if again {
+		return line + "; it sends in bursts: the next hold waits " + o.after.String()
+	}
+	return line + "; the next hold waits " + o.after.String()
+}
+
 // write sends a source packet out.
 func (o *output) write(p []byte) error {
 	o.mu.Lock()
@@ -357,12 +381,7 @@ func (o *output) write(p []byte) error {
 			o.hold.stop()
 			o.seg.discontinuity() // the held frames end the segment; the source starts the next one
 			now := o.now()
-			if now.Sub(o.holdStart) < holdShort && o.after < holdMaxAfter {
-				o.after = min(o.after*2, holdMaxAfter)
-				logf("source back after %d s of held picture; it sends in bursts: the next hold waits %s", o.held, o.after)
-			} else {
-				logf("source back after %d s of held picture", o.held)
-			}
+			logf("%s", o.holdOver(now))
 			o.holdEnd = now
 			o.held = 0
 		}
