@@ -29,6 +29,15 @@ type statusDocument struct {
 	Updated   int64         `json:"updated"`
 	Last      *switchRecord `json:"last,omitempty"`
 	Loop      *loopRecord   `json:"loop,omitempty"`
+	// 0.8.2: the labels a back request may name, and the last one that failed
+	BackTo     []string    `json:"back_to,omitempty"`
+	BackFailed *backRecord `json:"back_failed,omitempty"`
+}
+
+type backRecord struct {
+	At  int64  `json:"at"`
+	To  string `json:"to"`
+	Why string `json:"why"`
 }
 
 type engineStatus struct {
@@ -63,6 +72,23 @@ func (s *engineStatus) setSource(label string, switches int, switching bool, las
 		return
 	}
 	s.doc.Source, s.doc.Switches, s.doc.Switching, s.doc.Last = label, switches, switching, last
+	s.write()
+}
+
+// setBackTo: the labels the engine can go back to (written with the next write).
+func (s *engineStatus) setBackTo(labels []string) {
+	if s == nil {
+		return
+	}
+	s.doc.BackTo = labels
+}
+
+// backFailed: the panel asked for a source and the engine could not go there.
+func (s *engineStatus) backFailed(to, why string) {
+	if s == nil {
+		return
+	}
+	s.doc.BackFailed = &backRecord{At: s.now().Unix(), To: to, Why: why}
 	s.write()
 }
 

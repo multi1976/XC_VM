@@ -151,6 +151,8 @@ namespace {
 			$this->assertFalse($C::shouldGoBack($rStatus, $rLabels, true, ['excluded' => 1, 'status' => 'ok'], 0, self::NOW), 'excluded');
 			$this->assertFalse($C::shouldGoBack($rStatus, $rLabels, true, ['excluded' => 0, 'status' => 'loop'], 0, self::NOW), 'the audit finds a loop');
 			$this->assertFalse($C::shouldGoBack($rStatus, $rLabels, true, null, 0, self::NOW), 'not scored');
+			$this->assertFalse($C::shouldGoBack(['back_failed' => ['at' => self::NOW - 60, 'to' => 'source 1', 'why' => 'HTTP 403']] + $rStatus, $rLabels, true, $rFine, 0, self::NOW), 'the last way back failed a minute ago');
+			$this->assertTrue($C::shouldGoBack(['back_failed' => ['at' => self::NOW - 900, 'to' => 'source 1', 'why' => 'HTTP 403']] + $rStatus, $rLabels, true, $rFine, 0, self::NOW), 'it failed long ago');
 		}
 
 		public function testALoopIsLoggedWhenItStartsAndWhenItIsOver(): void {

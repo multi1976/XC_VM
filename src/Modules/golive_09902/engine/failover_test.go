@@ -43,10 +43,12 @@ func refusalPage(w http.ResponseWriter) {
 }
 
 type statusDoc struct {
-	Source    string        `json:"source"`
-	Switches  int           `json:"switches"`
-	Switching bool          `json:"switching"`
-	Last      *switchRecord `json:"last"`
+	Source     string        `json:"source"`
+	Switches   int           `json:"switches"`
+	Switching  bool          `json:"switching"`
+	Last       *switchRecord `json:"last"`
+	BackTo     []string      `json:"back_to"`
+	BackFailed *backRecord   `json:"back_failed"`
 }
 
 func readStatus(t *testing.T, path string) statusDoc {

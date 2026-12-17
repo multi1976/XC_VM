@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.8.1"
+const version = "0.8.2"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -198,6 +198,7 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 				continue
 			}
 			logf("back to %s failed: %v; staying on %s", back.label, berr, fo.current.Label)
+			fo.backFailed(back.label, berr)
 			if body, _, err = connect(client, source, cfg.Fetch, stall); err == nil {
 				continue
 			}

@@ -45,6 +45,7 @@ type failover struct {
 	switches []time.Time
 	off      bool
 	current  candidate
+	start    candidate // the source golive started with: never in the list, but the way back can lead to it
 	count    int
 	now      func() time.Time
 	last     *switchRecord
@@ -87,6 +88,7 @@ func newFailover(c *failoverConfig, source string) *failover {
 	if f.current.Label == "" {
 		f.current.Label = "the panel's source"
 	}
+	f.start = f.current
 	f.st = newEngineStatus(cfg.Status, f.current.Label)
 	f.writeStatus()
 	return f
@@ -235,6 +237,11 @@ func (f *failover) writeStatus() {
 	if f == nil {
 		return
 	}
+	labels := []string{}
+	for _, c := range f.backTargets() {
+		labels = append(labels, c.Label)
+	}
+	f.st.setBackTo(labels)
 	f.st.setSource(f.current.Label, f.count, !f.off, f.last)
 }
 

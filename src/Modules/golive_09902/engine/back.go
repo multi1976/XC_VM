@@ -88,8 +88,8 @@ func (f *failover) switchTo(client *http.Client, opts fetchOpts, wait time.Durat
 		return nil, errors.New("switching is off")
 	}
 	f.reload()
-	for _, c := range f.list {
-		if c.Label != to || c.URL == "" {
+	for _, c := range f.backTargets() {
+		if c.Label != to {
 			continue
 		}
 		if c.URL == f.current.URL {
@@ -110,4 +110,28 @@ func (f *failover) switchTo(client *http.Client, opts fetchOpts, wait time.Durat
 		return body, nil
 	}
 	return nil, errors.New(to + " is not in the failover list")
+}
+
+// backTargets: the sources a back request may name: the list and the source
+// golive started with (0.8.2: a channel that started on source 1 and left it
+// could not go back to it, since the list holds only the other sources).
+func (f *failover) backTargets() []candidate {
+	out := make([]candidate, 0, len(f.list)+1)
+	seen := map[string]bool{}
+	for _, c := range append([]candidate{f.start}, f.list...) {
+		if c.URL == "" || c.Label == "" || seen[c.Label] {
+			continue
+		}
+		seen[c.Label] = true
+		out = append(out, c)
+	}
+	return out
+}
+
+// backFailed: a back request that did not work; the panel waits before asking again.
+func (f *failover) backFailed(to string, err error) {
+	if f == nil {
+		return
+	}
+	f.st.backFailed(to, shortReason(err))
 }

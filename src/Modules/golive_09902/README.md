@@ -204,6 +204,11 @@ and repairs a clock that is plainly wrong (`engine/clock.go`):
   answer, the engine goes straight back to the source it had. A channel watched
   all day stays on its backup until its next restart (06:00), which starts on
   source 1 anyway; an on-demand channel always starts on source 1.
+  Since 0.8.2 the engine writes in its status file the sources it can go back
+  to (`back_to`: the source it started with and its failover list; before, a
+  channel that started on source 1 could never go back to it) and a way back
+  that failed (`back_failed`); the cron reads `back_to` and does not ask again
+  for 10 minutes after a failure (before: once a minute, with a line each time).
 - **Held picture.** When the source sends nothing for 8 s (a drop, a reconnect,
   407, a switch), players get the last keyframe again once a second, with
   timestamps going on in real time, PAT/PMT and PCR, and AAC-LC silence when

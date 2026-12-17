@@ -168,8 +168,13 @@ class GoliveStatusCronJob implements CommandInterface {
 		if (is_file($rPath)) {
 			return false;
 		}
-		$rConfig = json_decode((string) @file_get_contents(GoliveDriver::configPath($rStreamId)), true);
-		$rLabels = array_column((array) ($rConfig['failover']['sources'] ?? []), 'label');
+		// 0.8.2: the engine says where it can go back to; an older engine: its config
+		if (isset($rStatus['back_to']) && is_array($rStatus['back_to'])) {
+			$rLabels = array_values(array_map('strval', $rStatus['back_to']));
+		} else {
+			$rConfig = json_decode((string) @file_get_contents(GoliveDriver::configPath($rStreamId)), true);
+			$rLabels = array_column((array) ($rConfig['failover']['sources'] ?? []), 'label');
+		}
 		$db = self::db();
 		$rRunning = (int) ($db->fetchAll('SELECT `pid` FROM `streams_servers` WHERE `stream_id` = ? AND `server_id` = ?', $rStreamId, (int) SERVER_ID)[0]['pid'] ?? 0) > 0;
 		$rFirst = $db->fetchAll('SELECT `excluded`, `status` FROM `source_health_scores` WHERE `stream_id` = ? AND `position` = 0', $rStreamId)[0] ?? null;
@@ -182,7 +187,8 @@ class GoliveStatusCronJob implements CommandInterface {
 
 	/**
 	 * PURE: go back to source 1 now? On another source, switching on, source 1 in
-	 * the engine's list, the last switch BACK_AFTER ago, the channel running, Source
+	 * the engine's list, the last switch and the last failed way back (0.8.2)
+	 * BACK_AFTER ago, the channel running, Source
 	 * Health finding source 1 fine (not excluded, audit ok) and no viewer (null:
 	 * not known, which is not "nobody").
 	 *
@@ -194,6 +200,7 @@ class GoliveStatusCronJob implements CommandInterface {
 			&& ($rStatus['switching'] ?? false) === true
 			&& in_array('source 1', $rLabels, true)
 			&& $rNow - (int) ($rStatus['last']['at'] ?? 0) >= self::BACK_AFTER
+			&& $rNow - (int) ($rStatus['back_failed']['at'] ?? 0) >= self::BACK_AFTER
 			&& $rRunning
 			&& $rFirst !== null && (int) ($rFirst['excluded'] ?? 1) === 0 && (string) ($rFirst['status'] ?? '') === 'ok'
 			&& $rViewers === 0;

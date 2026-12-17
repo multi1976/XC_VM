@@ -22,7 +22,7 @@ class GoliveModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.8.1';
+		return '0.8.2';
 	}
 
 	public function registerCommands(CommandRegistry $registry): void {
