@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.8.3"
+const version = "0.8.4"
 
 type fetchOpts struct {
 	UserAgent string `json:"user_agent"`
@@ -195,6 +195,7 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 			b, berr := fo.switchTo(client, cfg.Fetch, switchWait, back.label, "back to "+back.label+", nobody watching")
 			if berr == nil {
 				body, source = b, fo.current.URL
+				out.newSource()
 				continue
 			}
 			logf("back to %s failed: %v; staying on %s", back.label, berr, fo.current.Label)
@@ -227,6 +228,7 @@ func runInit(source, cfgPath, playlist, segment string, hlsTime, initTime, listS
 				var nerr error
 				if body, nerr = fo.next(client, cfg.Fetch, switchWait, deadline, err); nerr == nil {
 					source = fo.current.URL
+					out.newSource()
 					break
 				}
 				// No other source (or flapping): the source we have gets the rest of the window.

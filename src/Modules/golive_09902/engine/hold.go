@@ -339,6 +339,7 @@ type output struct {
 	holdStart time.Time
 	holdEnd   time.Time
 	shortAt   time.Time // the end of the last short hold (0.8.3: "in bursts" only when one comes again)
+	switched  bool      // 0.8.4: the next data is from another source than the one held for
 }
 
 func newOutput(seg *segmenter, ing *ingestWriter, prog *progress, hold bool) *output {
@@ -381,12 +382,19 @@ func (o *output) write(p []byte) error {
 			o.hold.stop()
 			o.seg.discontinuity() // the held frames end the segment; the source starts the next one
 			now := o.now()
-			logf("%s", o.holdOver(now))
+			if o.switched {
+				// The hold ended because golive moved to another source: it says
+				// nothing about the new one (Source Health would count it there).
+				logf("picture back after %d s of held picture, on the new source", o.held)
+			} else {
+				logf("%s", o.holdOver(now))
+			}
 			o.holdEnd = now
 			o.held = 0
 		}
 		o.hold.observe(p)
 	}
+	o.switched = false
 	o.last = o.now()
 	if o.ing != nil {
 		o.ing.write(p)
@@ -396,6 +404,18 @@ func (o *output) write(p []byte) error {
 	}
 	o.prog.add(pktSize, o.seg.frames, o.seg.mediaUs)
 	return nil
+}
+
+// newSource: golive moved to another source (failover or the way back). The
+// new source starts with the normal wait before a hold and no short hold
+// behind it (0.8.4: a hold ended by the switch was counted as the new
+// source's second short hold, "it sends in bursts").
+func (o *output) newSource() {
+	o.mu.Lock()
+	o.switched = true
+	o.after = holdAfter
+	o.shortAt = time.Time{}
+	o.mu.Unlock()
 }
 
 func (o *output) discontinuity() {

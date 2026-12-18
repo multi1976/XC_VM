@@ -223,7 +223,11 @@ and repairs a clock that is plainly wrong (`engine/clock.go`):
   the wait for the next one (up to 30 s; `the next hold waits 16s` in the log),
   back to 8 s after 10 calm minutes. Only a short hold that comes again within
   10 minutes of the last one says `it sends in bursts` (0.8.3): Source Health
-  counts that line, and one short gap in hours is not a bursty source. Nothing is decoded or
+  counts that line, and one short gap in hours is not a bursty source.
+  When golive moves to another source (failover or the way back), the new
+  source starts with the 8 s wait and no short hold behind it, and the hold
+  that the switch ended logs `picture back after N s of held picture, on the
+  new source` (0.8.4): it says nothing about the new source. Nothing is decoded or
   encoded (the keyframe is the source's own access unit). `"no_hold": true` in
   the engine config turns it off.
 

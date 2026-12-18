@@ -153,3 +153,50 @@ func TestOnlyARepeatedShortHoldSaysTheSourceSendsInBursts(t *testing.T) {
 		t.Fatalf("long hold: %q, after %s", l, o.after)
 	}
 }
+
+// 0.8.4: a hold that ends because golive moved to another source is not that
+// source's short hold: no "bursts", no longer wait, and the new source starts
+// with the normal wait and no short hold behind it (921, 18.12 16:00).
+func TestAHoldEndedByASwitchSaysNothingAboutTheNewSource(t *testing.T) {
+	seg := newSegmenter(4, func([]byte, float64, bool) error { return nil })
+	clock := time.Unix(1000, 0)
+	o := &output{seg: seg, prog: newProgress(""), now: func() time.Time { return clock }, stop: make(chan struct{}), after: holdAfter, hold: newHoldFrame()}
+	ts := sampleTS(t)
+	feed := func() {
+		for i := 0; i+pktSize <= len(ts); i += pktSize {
+			if err := o.write(ts[i : i+pktSize]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	feed()
+	// a first short hold on the old source
+	clock = clock.Add(9 * time.Second)
+	o.holdTick()
+	clock = clock.Add(2 * time.Second)
+	feed()
+	if o.after != 2*holdAfter || o.shortAt.IsZero() {
+		t.Fatalf("first short hold: after %s, shortAt %v", o.after, o.shortAt)
+	}
+	// the old source goes: held, then golive switches and the new one answers
+	clock = clock.Add(17 * time.Second)
+	o.holdTick()
+	if !o.hold.filling {
+		t.Fatal("17 s without data: held")
+	}
+	o.newSource()
+	clock = clock.Add(time.Second)
+	feed()
+	if o.after != holdAfter || !o.shortAt.IsZero() || o.switched {
+		t.Fatalf("new source: after %s, shortAt %v, switched %v", o.after, o.shortAt, o.switched)
+	}
+	// a later short hold on the new source is its first, not "bursts"
+	clock = clock.Add(9 * time.Second)
+	o.holdTick()
+	clock = clock.Add(2 * time.Second)
+	o.holdStart = clock.Add(-2 * time.Second)
+	o.held = 2
+	if l := o.holdOver(clock); strings.Contains(l, "bursts") {
+		t.Fatalf("first short hold on the new source: %q", l)
+	}
+}
