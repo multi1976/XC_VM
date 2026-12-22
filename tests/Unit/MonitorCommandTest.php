@@ -153,4 +153,27 @@ final class MonitorCommandTest extends TestCase {
 		$this->assertSame([], MonitorCommand::higherPrioritySources($sources, 'A'), 'on the primary: nothing to switch back to');
 		$this->assertSame($sources, MonitorCommand::higherPrioritySources($sources, 'X'), 'unknown current: all are candidates');
 	}
+
+	// ── stall check across a producer restart ──────────────────
+
+	/**
+	 * The stall check compares the playlist's first segment with the one probed
+	 * last. A restarted producer numbers from _0.ts again, so the remembered name
+	 * must be cleared whenever a new producer is watched; otherwise it can match
+	 * ~5 min later and restart a healthy stream as FFMPEG_ERROR. The loop is not
+	 * callable on its own, so this checks the source: the reset sits at the start
+	 * of the per-producer block, before the watch loop and the stall check.
+	 */
+	public function testLastProbedSegmentIsForgottenForEveryNewProducer(): void {
+		$src = file_get_contents((new \ReflectionClass(MonitorCommand::class))->getFileName());
+		$block = strpos($src, 'if (0 < $rPID) {');
+		$this->assertNotFalse($block, 'per-producer block not found');
+		$watch = strpos($src, 'while (ProcessManager::isStreamRunning($rPID, $rStreamID)', $block);
+		$stall = strpos($src, '$rSegment == $rLastSegment', $block);
+		$reset = strpos($src, '$rLastSegment = null;', $block);
+		$this->assertNotFalse($watch);
+		$this->assertNotFalse($stall);
+		$this->assertNotFalse($reset, 'the last probed segment is never cleared for a new producer');
+		$this->assertLessThan($watch, $reset, 'it must be cleared before the watch loop starts');
+	}
 }

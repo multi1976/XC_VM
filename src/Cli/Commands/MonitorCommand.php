@@ -190,6 +190,10 @@ class MonitorCommand implements CommandInterface {
 			if (0 < $rPID) {
 				$db->close_mysql();
 				$rStartedTime = $rDurationChecked = $rAudioChecked = $rCheckedTime = $rBackupsChecked = time();
+				// A new producer numbers its segments from _0.ts again: forget the segment
+				// the previous one was last probed on, or the stall check below can match
+				// that old name ~5 min later and restart a healthy stream as FFMPEG_ERROR.
+				$rLastSegment = null;
 				$rMD5 = file_exists($rPlaylist) ? md5_file($rPlaylist) : false;
 				$rStreamFailed = ProcessManager::isStreamRunning($rPID, $rStreamID) && file_exists($rPlaylist);
 				$rBaselineFps = null;
