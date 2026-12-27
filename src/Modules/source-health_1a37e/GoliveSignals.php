@@ -172,7 +172,7 @@ final class GoliveSignals {
 	/** @return list<array{server_id:int, date:int, error:string}> golive's lines of the stream since $rFrom */
 	public static function errors(int $rStreamID, int $rFrom): array {
 		try {
-			return self::db()->fetchAll("SELECT `server_id`, `date`, `error` FROM `streams_errors` WHERE `stream_id` = ? AND `date` >= ? AND `error` LIKE '%[golive]%' ORDER BY `date`, `id` LIMIT 20000", $rStreamID, $rFrom) ?: [];
+			return GoliveLines::of($rStreamID, $rFrom);
 		} catch (\Throwable) {
 			return [];
 		}

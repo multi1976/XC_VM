@@ -25,19 +25,20 @@ class SourceHealthModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.12.0';
+		return '0.13.0';
 	}
 
 	public function boot(ServiceContainer $container): void {
 		StreamFormRegistry::add(
 			'source-health',
 			'Source Health',
-			static fn (?array $rStream, string $rMode): string => SourceHealthTab::render($rStream, $rMode)
+			static fn (?array $rStream, string $rMode): string => SourceHealthTab::placeholder($rStream, $rMode)
 		);
 	}
 
 	public function registerRoutes(Router $router): void {
 		$router->get('source_health', [SourceHealthController::class, 'page'], ['permission' => static fn (): bool => \XcVm\Core\Auth\Authorization::check('adv', 'edit_stream')]);
+		$router->api('source_health_tab', [SourceHealthController::class, 'tab']);
 		$router->api('source_health_probe', [SourceHealthController::class, 'probe']);
 		$router->api('source_audit_recheck', [SourceHealthController::class, 'recheck']);
 		$router->api('source_audit_providers', [SourceHealthController::class, 'providers']);

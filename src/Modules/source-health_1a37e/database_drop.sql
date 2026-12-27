@@ -12,3 +12,4 @@ DROP TABLE IF EXISTS `source_health_loops`;
 DROP TABLE IF EXISTS `source_health_aliases`;
 DROP TABLE IF EXISTS `source_health_scores`;
 DROP TABLE IF EXISTS `source_health_account_samples`;
+DROP TABLE IF EXISTS `source_health_golive_lines`;

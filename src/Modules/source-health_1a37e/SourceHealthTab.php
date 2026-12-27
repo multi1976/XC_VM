@@ -13,6 +13,42 @@ final class SourceHealthTab {
 	/** Report window when log retention allows it. */
 	public const WINDOW_SEC = 7 * 86400;
 
+	/**
+	 * What the Edit Stream page carries: the report is asked for when its tab is
+	 * first opened, so a channel with a long log does not hold up the whole form.
+	 *
+	 * @param array<string, mixed>|null $rStream
+	 */
+	public static function placeholder(?array $rStream, string $rMode): string {
+		if ($rStream === null || $rMode !== 'edit' || empty($rStream['id'])) {
+			return self::render($rStream, $rMode);
+		}
+		return '<div id="sh-report" data-stream="' . (int) $rStream['id'] . '"><p class="text-muted mb-0">Loading the report…</p></div>'
+			. <<<'JS'
+<script>
+(function () {
+	var box = document.getElementById('sh-report'), asked = false;
+	function load() {
+		if (asked) { return; }
+		asked = true;
+		box.innerHTML = '<p class="text-muted mb-0">Loading the report…</p>';
+		jQuery.ajax({url: './api?action=source_health_tab&id=' + box.dataset.stream, dataType: 'json', timeout: 60000}).done(function (r) {
+			if (r && r.result) { jQuery(box).html(r.html); } else { failed(); }
+		}).fail(failed);
+	}
+	function failed() {
+		asked = false;
+		box.innerHTML = '<p class="text-danger mb-2">The report could not be loaded.</p><button type="button" class="btn btn-sm btn-label-primary">Try again</button>';
+		box.querySelector('button').addEventListener('click', load);
+	}
+	document.addEventListener('shown.bs.tab', function (e) {
+		if (e.target.getAttribute('data-bs-target') === '#tab-module-source-health') { load(); }
+	});
+})();
+</script>
+JS;
+	}
+
 	/** @param array<string, mixed>|null $rStream the stream row as stored */
 	public static function render(?array $rStream, string $rMode, bool $rFullPage = false): string {
 		if ($rStream === null || $rMode !== 'edit' || empty($rStream['id'])) {

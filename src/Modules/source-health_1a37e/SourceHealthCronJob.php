@@ -38,6 +38,8 @@ class SourceHealthCronJob implements CommandInterface {
 		}
 		$this->initCron('XC_VM[Source Health]');
 		SourceHealthCron::run(time());
+		// golive's lines of the errors, before anything below reads them.
+		GoliveLines::sync(time());
 		// Active probes of the streams the admin opted in (none by default).
 		SourceProber::run(time(), (string) FfmpegPaths::probe(), (string) FfmpegPaths::cpu());
 		// Source Audit: a light check of every source of every live stream, a few at a time.

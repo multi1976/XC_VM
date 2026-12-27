@@ -33,6 +33,17 @@ class SourceHealthController extends BaseAjaxController {
 		echo '</body></html>';
 	}
 
+	/** `api?action=source_health_tab` — the report for the Edit Stream tab, asked for when the tab is opened. */
+	public function tab(): never {
+		$this->requireXhr();
+		$this->gateAny([['adv', 'edit_stream']]);
+		if (session_status() === PHP_SESSION_ACTIVE) {
+			session_write_close(); // a slow report must not hold up the admin's other requests
+		}
+		// An encoder's line can hold bytes that are not UTF-8: they must not cost the whole report.
+		$this->json(['result' => true, 'html' => SourceHealthTab::render(SourceHealthRepository::stream((int) RequestManager::get('id', 0)), 'edit')], JSON_INVALID_UTF8_SUBSTITUTE);
+	}
+
 	/** `source_audit` — every source of every live stream, by state (Content → Streams → Source Audit). */
 	public function audit(): void {
 		if (!Authorization::check('adv', 'streams')) {
