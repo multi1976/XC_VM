@@ -393,7 +393,8 @@ final class OverviewData {
 			foreach (array_values((array) json_decode((string) $rRow['sources'], true)) as $i => $rSource) {
 				$rScheme = is_string($rSource) ? strtolower((string) strstr(trim($rSource), '://', true)) : '';
 				$rGolive = $rGolive || in_array($rScheme, ['golive', 'golives'], true);
-				if (in_array($rScheme, ['http', 'https'], true)) {
+				// golive reads MPEG-TS only: an HLS address belongs under http(s)://.
+				if (in_array($rScheme, ['http', 'https'], true) && preg_match('~\.m3u8([?#]|$)~i', trim((string) $rSource)) !== 1) {
 					$rHttp[] = $i + 1;
 				}
 			}

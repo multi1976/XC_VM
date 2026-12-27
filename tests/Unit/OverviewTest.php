@@ -195,6 +195,7 @@ final class OverviewTest extends TestCase {
 			$rRow(4537, ['http://a/1', 'golive://b/1', 'https://c/1']),
 			$rRow(1, ['http://a/1?x=\"golive']),
 			$rRow(2, ['golive://a/1', 'rtmp://b/1']),
+			$rRow(5, ['golive://a/1', 'https://b/1.m3u8?token=x']),
 		]);
 		$this->assertSame([
 			['level' => 'medium', 'text' => 'Sport: source 3 is http(s)://, the others golive://: on it the channel falls back to ffmpeg', 'url' => 'stream?id=2091'],
