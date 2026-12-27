@@ -36,6 +36,9 @@ final class OverviewData {
 	/** Down channels named in the notice. */
 	public const DOWN_NAMED = 3;
 
+	/** Channels with golive:// and http(s):// mixed that get a notice of their own. */
+	public const MIXED_NAMED = 5;
+
 	/** Down: a monitored, non-direct channel whose process is gone and that is not stopped on purpose (the core's definition). */
 	private const DOWN_WHERE = '`streams`.`type` = 1 AND `streams`.`direct_source` = 0 AND `streams_servers`.`monitor_pid` IS NOT NULL AND `streams_servers`.`monitor_pid` > 0 AND (`streams_servers`.`pid` IS NULL OR `streams_servers`.`pid` <= 0) AND `streams_servers`.`stream_status` <> 0';
 
@@ -50,6 +53,7 @@ final class OverviewData {
 		$rProviders = self::part(static fn (): array => self::providerLoad(self::providerRows()));
 		$rAccounts = self::part(static fn (): array => self::accountLoad(self::accountRows(), $rProviders ?? [], $rNow));
 		$rLoops = self::part(static fn (): array => self::loopRows($rNow));
+		$rMixed = self::part(static fn (): array => self::mixedRows());
 		$rNames = GeoReference::countryCodes();
 		$rNowCountries = self::part(static fn (): array => self::topCountries(self::countriesNow(), $rNames));
 		$rWeek = self::part(static function () use ($rNow, $rNames): ?array {
@@ -60,7 +64,7 @@ final class OverviewData {
 		return [
 			'time' => $rNow,
 			'system' => $rSystem,
-			'notices' => self::notices($rStreams['down'] ?? 0, $rDown ?? [], $rRestarts['top'] ?? [], $rProviders ?? [], $rLines['today'] ?? 0, $rAccounts ?? [], $rLoops ?? []),
+			'notices' => self::notices($rStreams['down'] ?? 0, $rDown ?? [], $rRestarts['top'] ?? [], $rProviders ?? [], $rLines['today'] ?? 0, $rAccounts ?? [], $rLoops ?? [], $rMixed ?? []),
 			'lines' => $rLines,
 			'streams' => $rStreams,
 			'restarts' => $rRestarts,
@@ -364,6 +368,56 @@ final class OverviewData {
 		return $rOut;
 	}
 
+	/** @return list<array{id:int,name:string,sources:string}> live channels with a golive:// source and an http(s):// one */
+	private static function mixedRows(): array {
+		// The slashes of the list are escaped or not, by who wrote it: the scheme and its colon are enough here.
+		return self::db()->fetchAll(
+			"SELECT `id`, `stream_display_name` AS `name`, `stream_source` AS `sources` FROM `streams` WHERE `type` = 1 AND `direct_source` = 0 AND `stream_source` LIKE '%\"golive%' AND `stream_source` LIKE '%\"http%' ORDER BY `stream_display_name`, `id`"
+		) ?: [];
+	}
+
+	/**
+	 * A notice per channel whose list mixes golive:// and http(s):// sources: golive
+	 * switches only between golive:// ones, and on the others the panel restarts the
+	 * channel with ffmpeg. Past MIXED_NAMED channels, how many more.
+	 *
+	 * @param list<array{id:int|string,name:string,sources:string}> $rRows
+	 * @return list<array{level:string,text:string,url:string}>
+	 */
+	public static function mixedNotices(array $rRows): array {
+		$rOut = [];
+		$rMore = 0;
+		foreach ($rRows as $rRow) {
+			$rHttp = [];
+			$rGolive = false;
+			foreach (array_values((array) json_decode((string) $rRow['sources'], true)) as $i => $rSource) {
+				$rScheme = is_string($rSource) ? strtolower((string) strstr(trim($rSource), '://', true)) : '';
+				$rGolive = $rGolive || in_array($rScheme, ['golive', 'golives'], true);
+				if (in_array($rScheme, ['http', 'https'], true)) {
+					$rHttp[] = $i + 1;
+				}
+			}
+			if (!$rGolive || $rHttp === []) {
+				continue;
+			}
+			if (count($rOut) >= self::MIXED_NAMED) {
+				$rMore++;
+				continue;
+			}
+			$rName = (string) $rRow['name'] !== '' ? (string) $rRow['name'] : 'Channel ' . (int) $rRow['id'];
+			$rOut[] = [
+				'level' => 'medium',
+				'text' => $rName . ': source ' . implode(', ', $rHttp) . (count($rHttp) === 1 ? ' is' : ' are') . ' http(s)://, the others golive://'
+					. ($rHttp[0] === 1 ? ': it starts with ffmpeg' : ': on ' . (count($rHttp) === 1 ? 'it' : 'them') . ' the channel falls back to ffmpeg'),
+				'url' => 'stream?id=' . (int) $rRow['id'],
+			];
+		}
+		if ($rMore > 0) {
+			$rOut[] = ['level' => 'medium', 'text' => $rMore . ' more channel' . ($rMore === 1 ? '' : 's') . ' with golive:// and http(s):// sources mixed', 'url' => 'streams'];
+		}
+		return $rOut;
+	}
+
 	/** A host as both tables can compare it: lower case, without scheme or port. */
 	private static function host(string $rHost): string {
 		$rHost = strtolower(trim($rHost));
@@ -380,7 +434,7 @@ final class OverviewData {
 	 * @param list<array{id:int,name:string,active:int,max:int}> $rProviders
 	 * @return list<array{level:string,text:string,url:string}>
 	 */
-	public static function notices(int $rDownCount, array $rDown, array $rRestarts, array $rProviders, int $rExpiringToday, array $rAccounts = [], array $rLoops = []): array {
+	public static function notices(int $rDownCount, array $rDown, array $rRestarts, array $rProviders, int $rExpiringToday, array $rAccounts = [], array $rLoops = [], array $rMixed = []): array {
 		$rOut = [];
 		if ($rDownCount > 0) {
 			$rNames = array_map(static fn (array $s): string => $s['name'], $rDown);
@@ -397,7 +451,7 @@ final class OverviewData {
 				default => ['level' => 'medium', 'text' => 'Provider account ' . $rA['host'] . ' reached its limit (' . $rA['peak'] . ' of ' . $rA['max'] . ') at ' . date('H:i', $rA['peak_at']) . ' in the last 24 h', 'url' => 'source_audit?view=accounts'],
 			};
 		}
-		array_push($rOut, ...self::loopNotices($rLoops));
+		array_push($rOut, ...self::loopNotices($rLoops), ...self::mixedNotices($rMixed));
 		foreach ($rRestarts as $rS) {
 			if ($rS['count'] >= self::RESTART_NOTICE) {
 				$rOut[] = ['level' => $rS['count'] >= self::RESTART_HIGH ? 'high' : 'medium', 'text' => $rS['name'] . ' restarted ' . $rS['count'] . ' times in 24 h', 'url' => 'stream?id=' . $rS['id']];

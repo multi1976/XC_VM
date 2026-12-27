@@ -188,6 +188,24 @@ final class OverviewTest extends TestCase {
 		$this->assertSame([], OverviewData::loopNotices([]));
 	}
 
+	public function testChannelsMixingGoliveAndHttpSourcesAreNamed(): void {
+		$rRow = static fn (int $rId, array $rSources, string $rName = ''): array => ['id' => (string) $rId, 'name' => $rName, 'sources' => json_encode($rSources)];
+		$rOut = OverviewData::mixedNotices([
+			$rRow(2091, ['golive://a/1', 'golive://b/1', 'http://c/1', 'golives://d/1'], 'Sport'),
+			$rRow(4537, ['http://a/1', 'golive://b/1', 'https://c/1']),
+			$rRow(1, ['http://a/1?x=\"golive']),
+			$rRow(2, ['golive://a/1', 'rtmp://b/1']),
+		]);
+		$this->assertSame([
+			['level' => 'medium', 'text' => 'Sport: source 3 is http(s)://, the others golive://: on it the channel falls back to ffmpeg', 'url' => 'stream?id=2091'],
+			['level' => 'medium', 'text' => 'Channel 4537: source 1, 3 are http(s)://, the others golive://: it starts with ffmpeg', 'url' => 'stream?id=4537'],
+		], $rOut);
+		$rMany = OverviewData::mixedNotices(array_map(static fn (int $i): array => $rRow($i, ['golive://a/1', 'http://b/1']), range(1, 8)));
+		$this->assertCount(OverviewData::MIXED_NAMED + 1, $rMany);
+		$this->assertStringStartsWith('3 more channels', end($rMany)['text']);
+		$this->assertCount(2, OverviewData::notices(0, [], [], [], 0, [], [], [$rRow(1, ['golive://a/1', 'http://b/1']), $rRow(3, ['http://b/1', 'golive://a/1'])]));
+	}
+
 	public function testSystemChecksSplitWhatIsWrongFromWhatIsFine(): void {
 		$rOut = OverviewData::system([
 			['state' => 'ok', 'title' => 'Servers', 'detail' => '3 of 3 online'],
