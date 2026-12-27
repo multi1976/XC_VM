@@ -159,6 +159,7 @@ $rTitle = $rIsEdit ? $rStream['stream_display_name'] : ($rIsImport ? 'Import Str
                             #sources-list .src-starting .src-input { border-color: var(--bs-warning); }
                             #sources-list .src-problem:not(:empty) { display: block; }
                         </style>
+                        <div id="sources-mixed" class="alert alert-warning d-flex flex-wrap align-items-center gap-2 py-2" hidden><span class="flex-grow-1"></span><button type="button" class="btn btn-sm btn-warning"><?= htmlspecialchars((string) ($language::get('source_mixed_fix') ?: 'Make them all golive://'), ENT_QUOTES); ?></button></div>
                         <div id="sources-list">
                             <?php foreach ($rSources as $rSource): ?>
                                 <div class="source-row mb-2">
@@ -1434,6 +1435,8 @@ LayoutRenderer::renderFooter('admin');
         // A scheme this node reads (core's or a module driver's) then ://; for the
         // web schemes no space and no backslash. rtmp:// may carry options after a space.
         var srcText = {
+            mixed: <?= json_encode((string) ($language::get('source_mixed') ?: 'This channel mixes golive:// and http(s):// sources (http: source {sources}). golive only switches between golive:// sources; on the others the panel restarts the channel with ffmpeg.'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
+            askMixed: <?= json_encode((string) ($language::get('source_mixed_ask') ?: 'Save anyway?'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
             colon: <?= json_encode((string) ($language::get('source_missing_colon') ?: 'The colon after the scheme is missing (http://, golive://).'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
             scheme: <?= json_encode((string) ($language::get('source_no_scheme') ?: 'It does not start with a scheme such as http://, https:// or golive://.'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
             space: <?= json_encode((string) ($language::get('source_has_space') ?: 'It has a space: an address cannot.'), JSON_HEX_TAG | JSON_HEX_AMP); ?>,
@@ -1481,6 +1484,24 @@ LayoutRenderer::renderFooter('admin');
             }
             return '';
         }
+        // golive:// beside http(s)://: golive moves only between golive:// sources, so on
+        // the others the panel restarts the channel with ffmpeg. Returns the numbers of
+        // the http(s) ones, or none when the list is all of one kind.
+        function mixedSources(values) {
+            var golive = false, http = [];
+            values.forEach(function(v, i) {
+                v = String(v || '').trim();
+                if (/^golives?:\/\//i.test(v)) {
+                    golive = true;
+                } else if (/^https?:\/\//i.test(v)) {
+                    http.push(i + 1);
+                }
+            });
+            return golive ? http : [];
+        }
+        function asGolive(v) {
+            return String(v).trim().replace(/^http(s?):\/\//i, function(m, s) { return 'golive' + s.toLowerCase() + '://'; });
+        }
         function markSource(row) {
             var input = row.querySelector('.src-input'), note = row.querySelector('.src-problem');
             var p = sourceProblem(input.value);
@@ -1498,6 +1519,35 @@ LayoutRenderer::renderFooter('admin');
             }
         });
         badSources();
+        var mixedBox = document.getElementById('sources-mixed');
+        function sourceInputs() {
+            return Array.prototype.slice.call(list.querySelectorAll('.src-input'));
+        }
+        function markMixed() {
+            var n = mixedSources(sourceInputs().map(function(i) { return i.value; }));
+            var text = n.length ? srcText.mixed.replace('{sources}', n.join(', ')) : '';
+            mixedBox.hidden = !n.length;
+            mixedBox.classList.toggle('d-flex', n.length > 0);
+            mixedBox.firstElementChild.textContent = text;
+            var tab = document.querySelector('[data-bs-target="#tab-sources"]'), dot = tab && tab.querySelector('.src-mixed-dot');
+            if (tab && n.length && !dot) {
+                tab.insertAdjacentHTML('beforeend', '<i class="src-mixed-dot icon-base ti tabler-alert-triangle text-warning ms-1"></i>');
+            } else if (dot && !n.length) {
+                dot.remove();
+            }
+            return text;
+        }
+        mixedBox.querySelector('button').addEventListener('click', function() {
+            sourceInputs().forEach(function(i) {
+                i.value = asGolive(i.value);
+                i.dispatchEvent(new Event('input', {bubbles: true}));
+            });
+        });
+        list.addEventListener('input', markMixed);
+        // Rows added, removed or moved (Add, Providers, the arrows): the value is set after the row is in.
+        new MutationObserver(function() { setTimeout(markMixed, 0); }).observe(list, {childList: true});
+        document.addEventListener('hidden.bs.modal', markMixed); // Providers can also fill the empty first row
+        markMixed();
         var sourcesConfirmed = false;
 
         // ---- submit ----
@@ -1517,6 +1567,17 @@ LayoutRenderer::renderFooter('admin');
                     if (ok) {
                         sourcesConfirmed = true;
                         form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', {cancelable: true}));
+                    }
+                });
+                return;
+            }
+            var mixed = !isImport && !sourcesConfirmed ? markMixed() : '';
+            if (mixed) {
+                var mixedForm = e.target;
+                xcConfirm(mixed + ' ' + srcText.askMixed).then(function(ok) {
+                    if (ok) {
+                        sourcesConfirmed = true;
+                        mixedForm.requestSubmit ? mixedForm.requestSubmit() : mixedForm.dispatchEvent(new Event('submit', {cancelable: true}));
                     }
                 });
                 return;

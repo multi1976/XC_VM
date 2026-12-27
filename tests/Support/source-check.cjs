@@ -14,7 +14,7 @@ const code = view.slice(start, end).replace(/<\?=[\s\S]*?\?>/g, php => php.inclu
     ? JSON.stringify(schemes)
     : JSON.stringify({ source_unknown_scheme: 'unknown {scheme}', source_did_you_mean: 'meant {scheme}' }[/'(source[a-z_]*)'/.exec(php)[1]] ?? /'(source[a-z_]*)'/.exec(php)[1]));
 const ctx = {};
-vm.runInNewContext(code + '\nthis.sourceProblem = sourceProblem;', ctx);
+vm.runInNewContext(code + '\nthis.sourceProblem = sourceProblem; this.mixedSources = mixedSources; this.asGolive = asGolive;', ctx);
 const p = ctx.sourceProblem;
 
 for (const ok of ['', '   ', 'http://a.test/live/u/p/1.ts', 'https://a.test:443/x.m3u8', 'golive://a.test:80/live/u/p/1.ts',
@@ -32,4 +32,15 @@ assert.equal(p('golivess://bandookk.ydns.eu:443/live/u/p/1.ts'), 'unknown golive
 assert.equal(p('htps://a.test/1.ts'), 'unknown htps meant https');
 assert.equal(p('xyz://a.test/1.ts'), 'unknown xyz');
 assert.equal(p('GOLIVE://a.test/1.ts'), '');
+
+const mixed = v => Array.from(ctx.mixedSources(v));
+assert.deepEqual(mixed(['golive://a/1', 'golives://b/2', 'http://c/3', '', 'https://d/4']), [3, 5]);
+assert.deepEqual(mixed(['http://a/1', 'GOLIVE://b/2']), [1]);
+assert.deepEqual(mixed(['http://a/1', 'https://b/2']), [], 'all http: nothing to say');
+assert.deepEqual(mixed(['golive://a/1', 'golives://b/2', '']), []);
+assert.deepEqual(mixed(['golive://a/1', 'rtmp://b/2']), [], 'golive cannot read rtmp: not a slip');
+assert.equal(ctx.asGolive('https://d:443/x?u=http://y'), 'golives://d:443/x?u=http://y');
+assert.equal(ctx.asGolive(' HTTP://d/x '), 'golive://d/x');
+assert.equal(ctx.asGolive('rtmp://d/x'), 'rtmp://d/x');
+assert.equal(ctx.asGolive('golive://d/x'), 'golive://d/x');
 console.log('source-check: ok');
