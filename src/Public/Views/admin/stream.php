@@ -1486,21 +1486,26 @@ LayoutRenderer::renderFooter('admin');
         }
         // golive:// beside http(s)://: golive moves only between golive:// sources, so on
         // the others the panel restarts the channel with ffmpeg. Returns the numbers of
-        // the http(s) ones, or none when the list is all of one kind.
+        // the http(s) ones, or none when the list is all of one kind. An HLS address
+        // (.m3u8) is left out and never rewritten: golive reads MPEG-TS only, so
+        // http(s):// is the right way to list it.
+        function isHls(v) {
+            return /\.m3u8([?#]|$)/i.test(String(v).trim());
+        }
         function mixedSources(values) {
             var golive = false, http = [];
             values.forEach(function(v, i) {
                 v = String(v || '').trim();
                 if (/^golives?:\/\//i.test(v)) {
                     golive = true;
-                } else if (/^https?:\/\//i.test(v)) {
+                } else if (/^https?:\/\//i.test(v) && !isHls(v)) {
                     http.push(i + 1);
                 }
             });
             return golive ? http : [];
         }
         function asGolive(v) {
-            return String(v).trim().replace(/^http(s?):\/\//i, function(m, s) { return 'golive' + s.toLowerCase() + '://'; });
+            return isHls(v) ? v : String(v).trim().replace(/^http(s?):\/\//i, function(m, s) { return 'golive' + s.toLowerCase() + '://'; });
         }
         function markSource(row) {
             var input = row.querySelector('.src-input'), note = row.querySelector('.src-problem');

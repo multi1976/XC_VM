@@ -42,5 +42,8 @@ assert.deepEqual(mixed(['golive://a/1', 'rtmp://b/2']), [], 'golive cannot read 
 assert.equal(ctx.asGolive('https://d:443/x?u=http://y'), 'golives://d:443/x?u=http://y');
 assert.equal(ctx.asGolive(' HTTP://d/x '), 'golive://d/x');
 assert.equal(ctx.asGolive('rtmp://d/x'), 'rtmp://d/x');
+assert.deepEqual(mixed(['golive://a/1', 'https://b/2.m3u8?t=1', 'http://c/3.M3U8']), [], 'golive cannot read HLS: http is right');
+assert.deepEqual(mixed(['golive://a/1', 'https://b/2.m3u8', 'http://c/3.ts?x=.m3u8x']), [3]);
+assert.equal(ctx.asGolive('https://b/2.m3u8?t=1'), 'https://b/2.m3u8?t=1');
 assert.equal(ctx.asGolive('golive://d/x'), 'golive://d/x');
 console.log('source-check: ok');
