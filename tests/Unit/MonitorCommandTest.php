@@ -77,6 +77,33 @@ final class MonitorCommandTest extends TestCase {
 		$this->assertFalse($this->call('isAutoRestartDue', ['days' => ['Saturday']], $now), 'no time');
 	}
 
+	public function testAutoRestartRunsOncePerScheduledMinute(): void {
+		$start = mktime(5, 0, 0, 8, 8, 2026);
+		$days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+		$last = null;
+		$runs = [];
+		// Two days, a look every second around the scheduled minute, as the monitor's loop does.
+		foreach ([0, 86400] as $day) {
+			for ($t = $start + $day - 5; $t < $start + $day + 90; $t++) {
+				if ($this->call('isAutoRestartDue', ['days' => $days, 'at' => '05:00'], $t, $last)) {
+					$last = date('Y-m-d H:i', $t);
+					$runs[] = date('H:i:s', $t);
+				}
+			}
+		}
+		$this->assertSame(['05:00:00', '05:00:00'], $runs, 'once a day, not once per loop of that minute');
+	}
+
+	public function testMonitorRemembersTheScheduledRestart(): void {
+		$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Cli/Commands/MonitorCommand.php');
+		$init = strpos($src, '$rAutoRestarted = null;');
+		$loop = strpos($src, 'while (true) {', (int) $init);
+		$due = strpos($src, '$this->isAutoRestartDue($rAutoRestart, null, $rAutoRestarted)');
+		$set = strpos($src, "\$rAutoRestarted = date('Y-m-d H:i');");
+		$this->assertNotFalse($init);
+		$this->assertTrue($init < $loop && $loop < $due && $due < $set, 'set once before the loop, checked, then remembered');
+	}
+
 	// ── resolveStreamCodecMeta (label562 codec block) ──────────
 
 	public function testCodecMetaEmptyOrNonArrayJson(): void {

@@ -134,6 +134,7 @@ class MonitorCommand implements CommandInterface {
 
 		$rCurrentSource = ($rParentID <= 0) ? $rStreamInfo['current_source'] : 'Loopback: #' . $rParentID;
 		$rLastSegment = $rForceSource = null;
+		$rAutoRestarted = null; // the minute ("Y-m-d H:i") the schedule last restarted the stream in
 
 		$rStreamArguments = StreamSource::arguments(intval($rStreamID), false, $db);
 
@@ -198,8 +199,9 @@ class MonitorCommand implements CommandInterface {
 				$rStreamFailed = ProcessManager::isStreamRunning($rPID, $rStreamID) && file_exists($rPlaylist);
 				$rBaselineFps = null;
 				while (ProcessManager::isStreamRunning($rPID, $rStreamID) && file_exists($rPlaylist)) {
-					if ($this->isAutoRestartDue($rAutoRestart)) {
+					if ($this->isAutoRestartDue($rAutoRestart, null, $rAutoRestarted)) {
 						echo "Auto-restart\n";
+						$rAutoRestarted = date('Y-m-d H:i');
 						StreamProcess::streamLog($rStreamID, SERVER_ID, 'AUTO_RESTART', $rCurrentSource);
 						$rStreamFailed = false;
 						break;
@@ -587,17 +589,22 @@ class MonitorCommand implements CommandInterface {
 	/**
 	 * Whether a stream's scheduled auto-restart is due now: the config carries
 	 * days + a HH:MM time, and the current weekday/hour/minute all match.
+	 * The time matches for a whole minute, and a producer is back within
+	 * seconds: without $rRestarted the schedule restarts it over and over until
+	 * the minute is out, opening a new connection to the source each time.
 	 *
 	 * @param mixed    $rAutoRestart Decoded auto_restart config (['days'=>[...],'at'=>'HH:MM']).
 	 * @param int|null $rNow         Timestamp to test against (defaults to now).
+	 * @param string|null $rRestarted Minute ("Y-m-d H:i") the schedule last restarted the stream in.
 	 */
-	private function isAutoRestartDue(mixed $rAutoRestart, ?int $rNow = null): bool {
+	private function isAutoRestartDue(mixed $rAutoRestart, ?int $rNow = null, ?string $rRestarted = null): bool {
 		if (empty($rAutoRestart['days']) || empty($rAutoRestart['at'])) {
 			return false;
 		}
 		$rNow = $rNow ?? time();
 		list($rHour, $rMinutes) = explode(':', $rAutoRestart['at']);
-		return in_array(date('l', $rNow), $rAutoRestart['days'])
+		return date('Y-m-d H:i', $rNow) !== $rRestarted
+			&& in_array(date('l', $rNow), $rAutoRestart['days'])
 			&& date('H', $rNow) == $rHour
 			&& date('i', $rNow) == $rMinutes;
 	}
