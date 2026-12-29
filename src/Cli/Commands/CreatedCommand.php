@@ -334,7 +334,14 @@ class CreatedCommand implements CommandInterface {
 		// first (the portable copy MAIN's daily cron uses), so without this an
 		// incremental rebuild's EPG would reflect the previous build's timeline.
 		StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['cc_info' => $rInfoJson], $db);
-		StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['progress_info' => ''], $db);
+		// What is built is exactly the list just written. The builder only added to this
+		// record, so a source taken out of the channel, or one listed more than once, left
+		// it with another count than stream_source, and the panel, which compares the
+		// counts, showed the running channel as "100% DONE" and offered no player.
+		StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), [
+			'cchannel_rsources' => json_encode($rStreamInfo['stream_source'], JSON_UNESCAPED_UNICODE),
+			'progress_info' => '',
+		], $db);
 		// The build is over: golive plays a channel only once no build holds it.
 		@unlink(CREATED_PATH . $rStreamID . '_.create');
 		if ($rPlayout) {
