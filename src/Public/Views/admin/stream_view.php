@@ -458,7 +458,8 @@ use XcVm\Core\Util\LayoutRenderer;
                                 <?php $rTrackSources = json_decode($rStream['stream_source'], true);
                                 $rTrackInfos = [];
                                 foreach ($rCCInfo as $rTrack):
-                                    $rFilename = pathinfo($rTrackSources[$rTrack['position']])['filename'];
+                                    // a playout list also has cards, and may play its films in several orders: each track names its own source
+                                    $rFilename = ($rTrack['kind'] ?? '') === 'bumper' ? 'Up next' : (string) ($rTrack['title'] ?? pathinfo((string) ($rTrack['source'] ?? $rTrackSources[$rTrack['position']] ?? ''))['filename']);
                                     // a file listed again carries its stream_info only the first time
                                     $rTrack['stream_info'] ??= $rTrackInfos[$rTrack['filename'] ?? ''] ?? null;
                                     $rTrackInfos[$rTrack['filename'] ?? ''] ??= $rTrack['stream_info'];

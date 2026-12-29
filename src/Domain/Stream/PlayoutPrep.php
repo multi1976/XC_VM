@@ -43,6 +43,63 @@ final class PlayoutPrep {
 		return ['id' => (int) $m[1], 'epoch' => (int) $m[2]];
 	}
 
+	/** Most rounds one build lays out. */
+	public const MAX_ROUNDS = 20;
+
+	/** In how many different orders the channel plays its films before the first comes again: movie_properties `rounds`. Never for a series. */
+	public static function roundCount(array $rStream): int {
+		$rProps = $rStream['movie_properties'] ?? [];
+		if (is_string($rProps)) {
+			$rProps = json_decode($rProps, true);
+		}
+		if (!self::isPlayout($rStream) || !is_array($rProps) || intval($rProps['type'] ?? 0) === 0) {
+			return 1;
+		}
+		return max(1, min(self::MAX_ROUNDS, intval($rProps['rounds'] ?? 1)));
+	}
+
+	/**
+	 * The films in several orders, one round after another: first as listed,
+	 * then shuffled. All of it is laid out by the build, so the guide knows it
+	 * ahead and nothing happens when a round ends. A film comes back only after
+	 * a third of the others have played, from the last round to the first too.
+	 * The same list always gives the same orders. Pure.
+	 *
+	 * @param list<string> $rSources
+	 * @return list<string>
+	 */
+	public static function rounds(array $rSources, int $rRounds): array {
+		$n = count($rSources);
+		if ($rRounds < 2 || $n < 4) {
+			return $rSources; // too few to keep apart
+		}
+		$rApart = intdiv($n, 3) + 1;
+		$rRandom = new \Random\Randomizer(new \Random\Engine\Mt19937(crc32(implode("\n", $rSources))));
+		$rPrevious = $rFirst = range(0, $n - 1);
+		$rAll = $rFirst;
+		for ($k = 1; $k < $rRounds; $k++) {
+			$rLast = $k === $rRounds - 1;
+			$rLeft = array_combine($rFirst, $rFirst);
+			$rAt = array_flip($rPrevious);
+			$rRound = [];
+			for ($p = 0; $p < $n; $p++) {
+				// the first round follows the last: its opening films must have played by now
+				$rDue = $rLast && $p > $n - $rApart - 1 ? $rFirst[$p - $n + $rApart] : null;
+				if ($rDue !== null && isset($rLeft[$rDue])) {
+					$rPick = $rDue;
+				} else {
+					$rCan = array_values(array_filter($rLeft, static fn (int $f): bool => $n - $rAt[$f] + $p >= $rApart));
+					$rPick = $rCan[$rRandom->getInt(0, count($rCan) - 1)];
+				}
+				unset($rLeft[$rPick]);
+				$rRound[] = $rPick;
+			}
+			array_push($rAll, ...$rRound);
+			$rPrevious = $rRound;
+		}
+		return array_map(static fn (int $f): string => $rSources[$f], $rAll);
+	}
+
 	/** Picture formats every player decodes: 8-bit 4:2:0. */
 	public const PIX_FMTS = ['yuv420p', 'yuvj420p'];
 
@@ -186,14 +243,16 @@ final class PlayoutPrep {
 	 * What each card shows: the card before film k names film k and the films after it.
 	 *
 	 * @param list<array{title:string,year:string,seconds:float}> $rFilms in channel order
+	 * @param int $rDifferent how many different films they are (0: all), for "+ 4 more"
 	 * @return list<array{next:string,meta:string,later:list<string>,more:int}>
 	 */
-	public static function bumperPlan(array $rFilms, int $rLater = 3): array {
+	public static function bumperPlan(array $rFilms, int $rLater = 3, int $rDifferent = 0): array {
 		$n = count($rFilms);
+		$rDifferent = $rDifferent > 0 ? $rDifferent : $n;
 		$rOut = [];
 		foreach ($rFilms as $k => $rFilm) {
 			$rNames = [];
-			for ($j = 1; $j <= min($rLater, $n - 1); $j++) {
+			for ($j = 1; $j <= min($rLater, $rDifferent - 1); $j++) {
 				$rNames[] = $rFilms[($k + $j) % $n]['title'];
 			}
 			$rMeta = array_filter([$rFilm['year'], $rFilm['seconds'] > 0 ? self::lengthText($rFilm['seconds']) : '']);
@@ -201,7 +260,7 @@ final class PlayoutPrep {
 				'next' => $rFilm['title'],
 				'meta' => implode('  ·  ', $rMeta),
 				'later' => $rNames,
-				'more' => max(0, $n - 1 - count($rNames)),
+				'more' => max(0, $rDifferent - 1 - count($rNames)),
 			];
 		}
 		return $rOut;

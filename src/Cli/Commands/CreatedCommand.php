@@ -267,13 +267,17 @@ class CreatedCommand implements CommandInterface {
 		StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['progress_info' => json_encode(['cc_encode' => ['phase' => 'finishing']])], $db);
 
 		// Playout: each film's title (for the EPG) and an "Up next" card before it (unless switched off).
-		$rCards = $rPlayout ? $this->buildCards($rStreamID, $rStreamInfo['stream_source'], $rProbes, PlayoutPrep::bumpersOn($rStreamInfo)) : [];
+		$rPlayed = PlayoutPrep::rounds($rStreamInfo['stream_source'], PlayoutPrep::roundCount($rStreamInfo));
+		if (count($rPlayed) > count($rStreamInfo['stream_source'])) {
+			echo 'Playing them in ' . count($rPlayed) / count($rStreamInfo['stream_source']) . ' different orders before the first comes again.' . "\n";
+		}
+		$rCards = $rPlayout ? $this->buildCards($rStreamID, $rPlayed, $rProbes, PlayoutPrep::bumpersOn($rStreamInfo)) : [];
 
 		$rOutputList = '';
 		$rListSources = [];
 		$rListKinds = [];
 		$rListTitles = [];
-		foreach ($rStreamInfo['stream_source'] as $rSource) {
+		foreach ($rPlayed as $rPlace => $rSource) {
 			[$rServerID, $rSourcePath] = $this->localSource($rSource, true);
 
 			if ($rServerID == SERVER_ID && intval($rStreamInfo['movie_symlink']) == 1) {
@@ -284,8 +288,8 @@ class CreatedCommand implements CommandInterface {
 			} else {
 				$rCreatedFile = CREATED_PATH . $rStreamID . '_' . md5($rSource) . '.ts';
 				if (file_exists($rCreatedFile)) {
-					if (($rCards[$rSource]['file'] ?? null) !== null) {
-						$rOutputList .= self::concatLine($rCards[$rSource]['file']);
+					if (($rCards[$rPlace]['file'] ?? null) !== null) {
+						$rOutputList .= self::concatLine($rCards[$rPlace]['file']);
 						$rListSources[] = null;
 						$rListKinds[] = 'bumper';
 						$rListTitles[] = '';
@@ -293,7 +297,7 @@ class CreatedCommand implements CommandInterface {
 					$rOutputList .= self::concatLine($rCreatedFile);
 					$rListSources[] = $rSource;
 					$rListKinds[] = 'film';
-					$rListTitles[] = $rCards[$rSource]['title'] ?? null;
+					$rListTitles[] = $rCards[$rPlace]['title'] ?? null;
 				}
 			}
 		}
@@ -393,17 +397,23 @@ class CreatedCommand implements CommandInterface {
 
 	/**
 	 * The title of every film of a playout channel and, when $rMake, its "Up
-	 * next" card, made once: source => [file (null: no card), title]. A card
+	 * next" card, made once: place in the list => [file (null: no card), title].
+	 * What comes next differs from round to round, so a film has several. A card
 	 * that cannot be made is left out (the film still plays); cards no longer
 	 * in use are deleted.
 	 *
 	 * @param list<string> $rSources
 	 * @param array<string, mixed> $rProbes source => FFprobeRunner::probeStream()
-	 * @return array<string, array{file:?string,title:string}>
+	 * @return array<int, array{file:?string,title:string}>
 	 */
 	private function buildCards(int $rStreamID, array $rSources, array $rProbes, bool $rMake): array {
-		$rFilms = $rInfo = [];
-		foreach ($rSources as $rSource) {
+		$rFilms = $rInfo = $rKnown = [];
+		foreach ($rSources as $rPlace => $rSource) {
+			if (isset($rKnown[$rSource])) {
+				$rFilms[] = $rFilms[$rKnown[$rSource]];
+				$rInfo[] = ['place' => $rPlace] + $rInfo[$rKnown[$rSource]];
+				continue;
+			}
 			if (!is_file(CREATED_PATH . $rStreamID . '_' . md5($rSource) . '.ts')) {
 				continue;
 			}
@@ -423,13 +433,15 @@ class CreatedCommand implements CommandInterface {
 				$rName = substr($rSource, 0, 2) === 's:' ? explode(':', $rSource, 3)[2] : $rSource;
 				[$rTitle, $rYear] = PlayoutPrep::titleFromName(basename($rName));
 			}
+			$rKnown[$rSource] = count($rFilms);
 			$rFilms[] = ['title' => $rTitle, 'year' => $rYear, 'seconds' => $rSeconds];
-			$rInfo[] = ['source' => $rSource, 'path' => $rPath, 'poster' => $rPoster, 'seconds' => $rSeconds];
+			$rInfo[] = ['place' => $rPlace, 'source' => $rSource, 'path' => $rPath, 'poster' => $rPoster, 'seconds' => $rSeconds];
 		}
-		$rCards = $rKeep = [];
-		foreach (PlayoutPrep::bumperPlan($rFilms) as $k => $rSpec) {
+		$rCards = $rKeep = $rPictures = [];
+		foreach (PlayoutPrep::bumperPlan($rFilms, 3, count($rKnown)) as $k => $rSpec) {
 			$rSource = $rInfo[$k]['source'];
-			$rCards[$rSource] = ['file' => null, 'title' => $rSpec['next']];
+			$rPlace = $rInfo[$k]['place'];
+			$rCards[$rPlace] = ['file' => null, 'title' => $rSpec['next']];
 			if (!$rMake) {
 				continue;
 			}
@@ -438,7 +450,8 @@ class CreatedCommand implements CommandInterface {
 			$rKeep[$rFile] = true;
 			if (!is_file($rFile)) {
 				$rTmp = CREATED_PATH . $rStreamID . '_b_' . $rKey;
-				$rPicture = PlayoutPrep::picture($rInfo[$k]['poster'], $rInfo[$k]['path'], $rInfo[$k]['seconds'], $rTmp . '.jpg');
+				// one poster per film, however many cards it has
+				$rPicture = $rPictures[$rSource] ??= PlayoutPrep::picture($rInfo[$k]['poster'], $rInfo[$k]['path'], $rInfo[$k]['seconds'], CREATED_PATH . $rStreamID . '_b_' . md5($rSource) . '.jpg');
 				echo 'Making the "Up next" card for ' . $rSpec['next'] . ' (background: ' . ($rPicture[0] ?? 'gradient') . ")\n";
 				file_put_contents($rTmp . '.ass', PlayoutPrep::bumperAss($rSpec));
 				$rArgs = PlayoutPrep::bumperArgs($rPicture, $rTmp . '.ass', dirname(FFMPEG_FONT), $rFile . '.part', count($rSpec['later']));
@@ -450,12 +463,14 @@ class CreatedCommand implements CommandInterface {
 					@unlink($rFile . '.part');
 				}
 				$rOutput = [];
-				@unlink($rTmp . '.jpg');
 				@unlink($rTmp . '.ass');
 			}
 			if (is_file($rFile)) {
-				$rCards[$rSource]['file'] = $rFile;
+				$rCards[$rPlace]['file'] = $rFile;
 			}
+		}
+		foreach (array_keys($rPictures) as $rSource) {
+			@unlink(CREATED_PATH . $rStreamID . '_b_' . md5($rSource) . '.jpg');
 		}
 		foreach (glob(CREATED_PATH . $rStreamID . '_b_*.ts') ?: [] as $rOld) {
 			if (!isset($rKeep[$rOld])) {

@@ -21,6 +21,7 @@ use XcVm\Core\Util\LayoutRenderer;
 use XcVm\Domain\Bouquet\BouquetService;
 use XcVm\Domain\Server\ServerRepository;
 use XcVm\Domain\Stream\CategoryService;
+use XcVm\Domain\Stream\PlayoutPrep;
 use XcVm\Domain\Vod\SeriesService;
 
 $rIsEdit  = isset($rChannel);
@@ -35,6 +36,7 @@ $rTitle = $rIsEdit ? $rChannel['stream_display_name'] : 'Create Channel';
 $rPlayoutOn = $rIsEdit && (int) $rChannel['transcode_profile_id'] === -2;
 $rPlayoutOffered = $rPlayoutOn || SourceDriverRegistry::for('playout://0/0') !== null;
 $rPlayoutCards = !$rIsEdit || !array_key_exists('bumpers', (array) $rProperties) || !empty($rProperties['bumpers']);
+$rPlayoutRounds = $rIsEdit ? max(1, (int) ($rProperties['rounds'] ?? 1)) : 1;
 ?>
 
 <?php if (!isset($_GET['modal'])): ?>
@@ -136,6 +138,11 @@ $rPlayoutCards = !$rIsEdit || !array_key_exists('bumpers', (array) $rProperties)
                                 <label class="form-check-label" for="playout_cards"><?= $language::get('playout_cards'); ?></label>
                             </div>
                             <div class="form-text"><?= $language::get('playout_help'); ?></div>
+                            <div class="mt-4" id="playout_rounds_row">
+                                <label class="form-label" for="playout_rounds"><?= $language::get('playout_rounds'); ?></label>
+                                <input type="number" class="form-control" id="playout_rounds" name="playout_rounds" min="1" max="<?= PlayoutPrep::MAX_ROUNDS; ?>" value="<?= $rPlayoutRounds; ?>">
+                                <div class="form-text"><?= $language::get('playout_rounds_help'); ?></div>
+                            </div>
                         </div>
                     <?php endif; ?>
                     <div class="row g-3 mb-6">
@@ -401,6 +408,10 @@ LayoutRenderer::renderFooter('admin');
             document.getElementById('nav-selection').hidden = (t !== '2');
             document.getElementById('nav-review').hidden = (t !== '2');
             document.getElementById('nav-videos').hidden = (t !== '1');
+            var pr = document.getElementById('playout_rounds_row');
+            if (pr) {
+                pr.hidden = (t === '0'); // a series keeps its order
+            }
         }
         $('#channel_type').on('change', applyType);
         applyType();

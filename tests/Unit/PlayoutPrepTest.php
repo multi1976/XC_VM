@@ -68,6 +68,48 @@ final class PlayoutPrepTest extends TestCase {
 		$this->assertNotSame(PlayoutPrep::bumperKey($rPlan[0], 'p'), PlayoutPrep::bumperKey($rPlan[0], 'q'), 'another picture, another card');
 	}
 
+	public function testRoundsKeepAFilmApartFromItself(): void {
+		foreach ([4, 5, 6, 7, 10, 20, 41] as $n) {
+			$rList = array_map(static fn (int $i): string => "vod:$i", range(1, $n));
+			foreach ([2, 3, 10] as $rRounds) {
+				$rAll = PlayoutPrep::rounds($rList, $rRounds);
+				$this->assertCount($n * $rRounds, $rAll);
+				$this->assertSame($rList, array_slice($rAll, 0, $n), 'the first round is the list as given');
+				foreach (array_chunk($rAll, $n) as $rRound) {
+					$this->assertEqualsCanonicalizing($rList, $rRound, 'every film once a round');
+				}
+				foreach ($rAll as $i => $rFilm) {
+					for ($d = 1; $d <= intdiv($n, 3); $d++) {
+						$this->assertNotSame($rFilm, $rAll[($i + $d) % count($rAll)], "$n films, $rRounds rounds, place $i");
+					}
+				}
+			}
+			$this->assertSame(PlayoutPrep::rounds($rList, 5), PlayoutPrep::rounds($rList, 5), 'a rebuild keeps the orders');
+		}
+		$rAll = array_chunk(PlayoutPrep::rounds(range('a', 'l'), 6), 12);
+		$this->assertCount(6, array_unique(array_map('implode', $rAll)), 'every round is another order');
+		$this->assertSame(['a', 'b', 'c'], PlayoutPrep::rounds(['a', 'b', 'c'], 10), 'three films cannot be kept apart');
+		$this->assertSame(['a', 'b', 'c', 'd'], PlayoutPrep::rounds(['a', 'b', 'c', 'd'], 1));
+	}
+
+	public function testOnlyAPlayoutChannelOfFilmsHasRounds(): void {
+		$rRow = static fn (array $rProps, int $rProfile = -2): array => ['transcode_profile_id' => $rProfile, 'movie_properties' => json_encode($rProps)];
+		$this->assertSame(10, PlayoutPrep::roundCount($rRow(['type' => 2, 'rounds' => 10])));
+		$this->assertSame(1, PlayoutPrep::roundCount($rRow(['type' => 0, 'rounds' => 10])), 'a series keeps its order');
+		$this->assertSame(1, PlayoutPrep::roundCount($rRow(['type' => 2, 'rounds' => 10], 0)));
+		$this->assertSame(1, PlayoutPrep::roundCount($rRow(['type' => 2])), 'a channel saved before');
+		$this->assertSame(PlayoutPrep::MAX_ROUNDS, PlayoutPrep::roundCount($rRow(['type' => 1, 'rounds' => 999])));
+		$this->assertSame(1, PlayoutPrep::roundCount(['transcode_profile_id' => -2, 'movie_properties' => null]));
+	}
+
+	public function testACardCountsEveryFilmOnce(): void {
+		$rFilms = array_map(static fn (string $t): array => ['title' => $t, 'year' => '', 'seconds' => 0.0], PlayoutPrep::rounds(range('a', 'f'), 4));
+		$rPlan = PlayoutPrep::bumperPlan($rFilms, 3, 6);
+		$this->assertCount(24, $rPlan);
+		$this->assertSame(2, $rPlan[0]['more']);
+		$this->assertSame($rFilms[6]['title'], $rPlan[5]['later'][0], 'the last card of a round names the next round');
+	}
+
 	public function testCardTextIsEnglishAndCannotCarryAssOverrides(): void {
 		$rAss = PlayoutPrep::bumperAss(['next' => 'Evil {\\pos(0,0)} Title', 'meta' => '2001  ·  1h 30m', 'later' => ['B', 'C'], 'more' => 4]);
 		$this->assertStringContainsString('UP NEXT', $rAss);

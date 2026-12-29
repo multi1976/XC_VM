@@ -43,7 +43,8 @@ class ChannelService {
 				// The edit starts from the stream as stored: the row cleaner's
 				// escaping would be written back into every field not sent.
 				$db->query('SELECT * FROM `streams` WHERE `id` = ?;', intval($rData['edit']));
-				$rArray = AdminHelpers::overwriteData($db->get_raw_row(), $rData);
+				$rStored = $db->get_raw_row() ?: [];
+				$rArray = AdminHelpers::overwriteData($rStored, $rData);
 			} else {
 				exit();
 			}
@@ -81,6 +82,9 @@ class ChannelService {
 		if (intval($rData['transcode_profile_id'] ?? 0) === PlayoutPrep::PROFILE) {
 			// playout: the "Up next" card before each film (console.php created makes them)
 			$rArray['movie_properties']['bumpers'] = isset($rData['playout_cards']) ? 1 : 0;
+			// in how many different orders the films play before the first comes again (never for a series)
+			$rStoredProps = json_decode((string) ($rStored['movie_properties'] ?? ''), true) ?: [];
+			$rArray['movie_properties']['rounds'] = max(1, min(PlayoutPrep::MAX_ROUNDS, intval($rData['playout_rounds'] ?? $rStoredProps['rounds'] ?? 1)));
 		}
 
 		if (intval($rData['channel_type']) == 0) {
@@ -213,6 +217,13 @@ class ChannelService {
 					$db->query("UPDATE `streams_servers` SET `pids_create_channel` = '[]', `cchannel_rsources` = '[]' WHERE `stream_id` = ?;", $rInsertID);
 					StreamAssign::send([$rInsertID], ['cchannel_rsources' => '[]']);
 					StreamProcess::queueChannel($rInsertID);
+				} elseif (isset($rData['edit']) && PlayoutPrep::isPlayout($rStored) && PlayoutPrep::isPlayout($rArray) && PlayoutPrep::roundCount($rStored) !== PlayoutPrep::roundCount($rArray)) {
+					// Only the list changes: every film is prepared already, so nothing is made again.
+					foreach ($rServerTree as $rServer) {
+						if ($rServer['parent'] == 'source') {
+							StreamProcess::queueChannel($rInsertID, intval($rServer['id']));
+						}
+					}
 				}
 
 				if ($rRestart) {
