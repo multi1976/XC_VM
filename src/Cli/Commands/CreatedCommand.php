@@ -24,6 +24,9 @@ use XcVm\Streaming\Codec\FFprobeRunner;
  */
 
 class CreatedCommand implements CommandInterface {
+	/** A source listed many times is prepared and read once. A module asks for this before it lists its songs over and over. */
+	public const ONCE_PER_SOURCE = true;
+
 	public function getName(): string {
 		return 'created';
 	}
@@ -76,7 +79,8 @@ class CreatedCommand implements CommandInterface {
 			$rServerInfo['cchannel_rsources'] = [];
 		}
 
-		$rSourcesLeft = array_diff($rStreamInfo['stream_source'], $rServerInfo['cchannel_rsources']);
+		// a source listed more than once is prepared once
+		$rSourcesLeft = array_unique(array_diff($rStreamInfo['stream_source'], $rServerInfo['cchannel_rsources']));
 
 		if ($rSourcesLeft === [] && $rStreamInfo['stream_source'] === $rServerInfo['cchannel_rsources']) {
 			// A build stopped after its items but before the list and the timeline
@@ -92,7 +96,7 @@ class CreatedCommand implements CommandInterface {
 			echo 'All sources are encoded; checking the cards and writing the channel list and timeline.' . "\n";
 		}
 
-		$rTotal = count($rStreamInfo['stream_source']);
+		$rTotal = count(array_unique($rStreamInfo['stream_source']));
 		$rDone = $rTotal - count($rSourcesLeft);
 		echo 'Building channel ' . $rStreamID . ' (' . $rStreamInfo['stream_display_name'] . '): ' . count($rSourcesLeft) . ' of ' . $rTotal . ' source(s) left' . "\n";
 
@@ -103,7 +107,9 @@ class CreatedCommand implements CommandInterface {
 		$rFingerprints = $rProbes = [];
 		foreach ($rStreamInfo['stream_source'] as $rI => $rSrc) {
 			[, $rPath] = $this->localSource($rSrc);
-			$rProbes[$rSrc] = $rPath ? FFprobeRunner::probeStream($rPath) : null;
+			if (!array_key_exists($rSrc, $rProbes)) {
+				$rProbes[$rSrc] = $rPath ? FFprobeRunner::probeStream($rPath) : null;
+			}
 			$rFingerprints[$rI] = StreamProcess::channelItemFingerprint($rProbes[$rSrc], (string) $rI);
 		}
 		// Playout (golive): every item is copied; only the audio is made AAC 48 kHz stereo.
@@ -159,7 +165,7 @@ class CreatedCommand implements CommandInterface {
 			echo 'Canonical target changed; rebuilding all ' . $rTotal . " item(s).\n";
 			$rServerInfo['cchannel_rsources'] = [];
 			StreamStateWriter::updateRow(intval($rServerInfo['server_stream_id']), ['cchannel_rsources' => json_encode([])], $db);
-			$rSourcesLeft = $rStreamInfo['stream_source'];
+			$rSourcesLeft = array_unique($rStreamInfo['stream_source']);
 			$rDone = 0;
 		}
 		file_put_contents($rSigFile, $rTargetSig);
@@ -199,7 +205,8 @@ class CreatedCommand implements CommandInterface {
 				[, $rInput] = StreamProcess::resolveChannelSource($rSource, $rServers);
 				$rItemBase = CREATED_PATH . intval($rStreamID) . '_' . $rMD5;
 				@unlink($rItemBase . '.pid');
-				shell_exec(PlayoutPrep::itemCommand((string) $rInput, $rItemBase . '.ts', $rItemBase, $rProbes[$rSource] ?? null));
+				// beside the one that may be on air now; it takes its name when it is whole
+				shell_exec(PlayoutPrep::itemCommand((string) $rInput, $rItemBase . '.new', $rItemBase, $rProbes[$rSource] ?? null));
 				$rItemPID = intval(@file_get_contents($rItemBase . '.pid'));
 			} else {
 				$rItemPID = FFmpegCommand::createChannelItem($rStreamID, $rSource, ($rPlanBySource[$rSource] ?? 'transcode') === 'copy', (($rPlanBySource[$rSource] ?? 'transcode') === 'transcode' ? $rNormalizeTo : null));
@@ -236,6 +243,15 @@ class CreatedCommand implements CommandInterface {
 				}
 			}
 			$this->reconnect($db);
+			if ($rPlayout) {
+				$rNew = CREATED_PATH . intval($rStreamID) . '_' . $rMD5;
+				clearstatcache(true, $rNew . '.new');
+				if ((int) @filesize($rNew . '.new') > 0) {
+					rename($rNew . '.new', $rNew . '.ts');
+				} else {
+					@unlink($rNew . '.new');
+				}
+			}
 			@unlink(CREATED_PATH . intval($rStreamID) . '_' . $rMD5 . '.pid');
 			@unlink(CREATED_PATH . intval($rStreamID) . '_' . $rMD5 . '.errors');
 			@unlink($rProgressFile);
@@ -291,6 +307,7 @@ class CreatedCommand implements CommandInterface {
 		$rInt = $rSeconds = 0;
 		$rList = explode("\n", file_get_contents(CREATED_PATH . $rStreamID . '_.list'));
 		$rReturn = [];
+		$rFileInfos = [];
 		$rLine = -1;
 
 		foreach ($rList as $rItem) {
@@ -303,13 +320,15 @@ class CreatedCommand implements CommandInterface {
 			$rLine++;
 
 			if (file_exists($rFilename)) {
-				$rFileInfo = FFprobeRunner::probeStream($rFilename);
+				$rFirst = !isset($rFileInfos[$rFilename]);
+				$rFileInfo = $rFileInfos[$rFilename] ??= FFprobeRunner::probeStream($rFilename);
 				$rEntry = [
 					'position' => $rInt,
 					'filename' => basename($rFilename),
 					'source' => $rListSources[$rLine] ?? null,
 					'path' => $rFilename,
-					'stream_info' => $rFileInfo,
+					// once is enough: a playout channel may list its songs many times over
+					'stream_info' => $rFirst || !$rPlayout ? $rFileInfo : null,
 					'seconds' => $rFileInfo['of_duration'],
 					'start' => $rSeconds,
 					'finish' => $rSeconds + $rFileInfo['of_duration']

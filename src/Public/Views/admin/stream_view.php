@@ -455,8 +455,13 @@ use XcVm\Core\Util\LayoutRenderer;
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php foreach ($rCCInfo as $rTrack):
-                                    $rFilename = pathinfo(json_decode($rStream['stream_source'], true)[$rTrack['position']])['filename'];
+                                <?php $rTrackSources = json_decode($rStream['stream_source'], true);
+                                $rTrackInfos = [];
+                                foreach ($rCCInfo as $rTrack):
+                                    $rFilename = pathinfo($rTrackSources[$rTrack['position']])['filename'];
+                                    // a file listed again carries its stream_info only the first time
+                                    $rTrack['stream_info'] ??= $rTrackInfos[$rTrack['filename'] ?? ''] ?? null;
+                                    $rTrackInfos[$rTrack['filename'] ?? ''] ??= $rTrack['stream_info'];
                                     $rTrack['seconds'] = intval(explode('.', $rTrack['seconds'])[0]);
                                     $rOffset = $rTrack['start'] - $rSeconds;
                                     $rActualStart = time() + $rOffset;
