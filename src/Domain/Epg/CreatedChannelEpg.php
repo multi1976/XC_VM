@@ -36,14 +36,15 @@ class CreatedChannelEpg {
 		if ($rStreamStarted <= 0 || $rInfo === []) {
 			return [];
 		}
-		$rTotal = (int) end($rInfo)['finish'];
+		// whole, with its fraction: cut to seconds, the guide ran ahead of the channel by up to one every time around
+		$rTotal = (float) end($rInfo)['finish'];
 		if ($rTotal <= 0) {
 			return [];
 		}
 		$rCycle = max(0, (int) floor(($rWindowStart - $rStreamStarted) / $rTotal));
 		$rOut = [];
 		while (true) {
-			$rBase = $rStreamStarted + $rCycle * $rTotal;
+			$rBase = $rStreamStarted + (int) round($rCycle * $rTotal);
 			if ($rBase >= $rWindowEnd) {
 				break;
 			}

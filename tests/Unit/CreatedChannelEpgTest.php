@@ -75,4 +75,10 @@ final class CreatedChannelEpgTest extends TestCase {
 		$this->assertSame([], CreatedChannelEpg::programmes(self::INFO, 0, self::META, 1000, 1250));
 		$this->assertSame([], CreatedChannelEpg::programmes([], 1000, [], 1000, 1250));
 	}
+
+	public function testTheGuideStaysWithTheChannelAfterManyLoops(): void {
+		$rInfo = [['seconds' => 100.9, 'start' => 0, 'finish' => 100.9], ['seconds' => 99.9, 'start' => 100.9, 'finish' => 200.8]];
+		$rRows = CreatedChannelEpg::programmes($rInfo, 1000, [['title' => 'A', 'desc' => ''], ['title' => 'B', 'desc' => '']], 1000 + 200800, 1000 + 200800 + 50);
+		$this->assertSame([1000 + 200800, 'A'], [$rRows[0]['start'], $rRows[0]['title']], 'a thousand loops later');
+	}
 }
