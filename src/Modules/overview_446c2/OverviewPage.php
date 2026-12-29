@@ -107,6 +107,12 @@ final class OverviewPage {
 			. '</div></div>'
 			. '</section>'
 
+			. '<section class="card" aria-label="Channel sources"><div class="card-body ov-col">'
+			. '<div class="ov-title"><h5 class="mb-0">Channel sources, last 24 h</h5><span class="small text-body-secondary" id="ov-src-sum"></span></div>'
+			. '<div class="ov-src" id="ov-src"><p class="text-body-secondary mb-0">Loading…</p></div>'
+			. '<div><button type="button" class="btn btn-sm btn-outline-secondary" id="ov-src-more" hidden></button></div>'
+			. '</div></section>'
+
 			. '<section class="ov-col" aria-label="Servers"><div class="ov-title"><h5 class="mb-0">Servers</h5><span class="small text-body-secondary" id="ov-srv-sum"></span></div><div class="ov-servers" id="ov-servers"></div></section>'
 
 			. '<section class="ov-bottom">'
@@ -206,6 +212,13 @@ final class OverviewPage {
 #ov .ov-country .ov-track{flex:1;height:8px}
 #ov .ov-country .ov-track div{height:8px;background:#6c5dba}
 #ov .ov-country b{width:2.5rem;text-align:right;font-variant-numeric:tabular-nums}
+#ov .ov-src{display:flex;flex-direction:column}
+#ov .ov-src-r{display:grid;grid-template-columns:minmax(9rem,1.1fr) minmax(0,2fr) 5.5rem minmax(0,1.9fr);gap:.25rem 1rem;padding:.6rem .2rem;border-top:1px solid var(--bs-border-color-translucent);align-items:start}
+#ov .ov-src-r:first-child{border-top:0}
+#ov .ov-src-h{font-size:.8rem;color:var(--bs-secondary-color);padding-top:0}
+#ov .ov-src-n{display:flex;gap:.6rem;min-width:0}
+#ov .ov-src-n a{overflow-wrap:anywhere}
+@media (max-width:767.98px){#ov .ov-src-h{display:none}#ov .ov-src-r{grid-template-columns:minmax(0,1fr);gap:.15rem}#ov .ov-src-r>:not(.ov-src-n){padding-left:1.1rem}#ov .ov-src-off:empty{display:none}#ov .ov-src-off::before{content:'Off air '}}
 #ov .ov-events td{vertical-align:middle;white-space:nowrap}
 #ov .ov-rank{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.15rem;counter-reset:ov}
 #ov .ov-rank li.r{display:flex;align-items:center;gap:.6rem;padding:.4rem .2rem;border-bottom:1px solid var(--bs-border-color-translucent);counter-increment:ov}
@@ -230,7 +243,7 @@ CSS;
   var num = function (n) { return Number(n || 0).toLocaleString(); };
   var mbps = function (bytes) { return Math.floor((Number(bytes) || 0) / 125000); };
   var setText = function (id, v) { var el = $(id); if (el) { el.textContent = v; } };
-  var state = {overview: null, period: 'now', lib: null, chan: 'now', vod: 'movies', trend: 'movies'};
+  var state = {overview: null, period: 'now', lib: null, chan: 'now', vod: 'movies', trend: 'movies', src: false};
 
   (function hello() {
     var h = new Date().getHours();
@@ -451,9 +464,33 @@ CSS;
     get('overview_data', function (o) {
       if (!o) { return; }
       state.overview = o;
-      attention(o); health(o); lines(o); countries();
+      attention(o); health(o); sources(); lines(o); countries();
     });
   }
+
+  // How the channels' sources behaved: the ones that need something first, the rest behind the button.
+  function sources() {
+    var o = state.overview, box = $('ov-src'), more = $('ov-src-more');
+    if (!o) { return; }
+    var s = o.sources, note = function (t) { box.innerHTML = '<p class="small text-body-secondary mb-0">' + t + '</p>'; more.hidden = true; setText('ov-src-sum', ''); };
+    if (!o.logging) { note('Turn on “Save restart logs” in Settings to follow the sources.'); return; }
+    if (!s) { note('Could not be read.'); return; }
+    var act = s.rows.filter(function (r) { return r.level !== 'ok'; }), first = act.slice(0, 8);
+    setText('ov-src-sum', (act.length ? num(act.length) + ' to look at' : 'nothing to do') + ', ' + num(s.quiet) + ' golive channel' + (s.quiet === 1 ? '' : 's') + ' without a failure');
+    var show = state.src ? s.rows : first, hidden = s.rows.length - first.length;
+    box.innerHTML = !show.length ? '<div class="ov-item"><span class="ov-dot ov-okdot"></span><span>' + (s.rows.length ? 'Some sources failed and golive covered them; no channel needs a change.' : 'No source failed.') + '</span></div>'
+      : '<div class="ov-src-r ov-src-h" aria-hidden="true"><span>Channel</span><span>What happened</span><span>Off air</span><span>What to do</span></div>' + show.map(function (r) {
+        var since = r.since ? new Date(r.since * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
+        return '<div class="ov-src-r"><div class="ov-src-n"><span class="ov-dot ov-' + (r.level === 'ok' ? 'okdot' : r.level) + '"></span><span><a class="fw-medium" href="./stream?id=' + r.id + '">' + esc(r.name) + '</a>'
+          + (since ? '<span class="d-block small text-body-secondary">sources changed, counted from ' + esc(since) + '</span>' : '') + '</span></div>'
+          + '<div>' + (r.what.length ? r.what.map(function (w) { return '<div>' + esc(w) + '</div>'; }).join('') : '<span class="text-body-secondary">No switch logged</span>') + '</div>'
+          + '<div class="ov-src-off ov-num">' + (r.off ? num(r.off) + (r.off === 1 ? ' time' : ' times') : '') + '</div>'
+          + '<div' + (r.level === 'ok' ? ' class="text-body-secondary"' : '') + '>' + esc(r.advice) + '</div></div>';
+      }).join('');
+    more.hidden = hidden < 1;
+    more.textContent = state.src ? 'Show less' : 'Show ' + num(hidden) + ' more';
+  }
+  $('ov-src-more').addEventListener('click', function () { state.src = !state.src; sources(); });
 
   document.querySelectorAll('[data-ov-period]').forEach(function (b) {
     b.addEventListener('click', function () {

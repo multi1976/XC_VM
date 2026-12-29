@@ -6,6 +6,7 @@ use XcVm\Infrastructure\Database\DatabaseFactory;
 use XcVm\Module\Overview\OverviewData;
 use XcVm\Module\Overview\OverviewLibrary;
 use XcVm\Module\Overview\OverviewPage;
+use XcVm\Module\Overview\OverviewSources;
 use XcVm\Tests\Support\InstallSchema;
 
 /**
@@ -27,6 +28,7 @@ final class OverviewTest extends TestCase {
 		require_once $rDir . '/OverviewData.php';
 		require_once $rDir . '/OverviewPage.php';
 		require_once $rDir . '/OverviewLibrary.php';
+		require_once $rDir . '/OverviewSources.php';
 		if (!defined('CACHE_TMP_PATH')) {
 			$rCache = sys_get_temp_dir() . '/overview-test-cache-' . getmypid() . '/';
 			@mkdir($rCache, 0777, true);
@@ -46,6 +48,7 @@ final class OverviewTest extends TestCase {
 		DatabaseFactory::set($this->rDb);
 		(new ReflectionProperty(OverviewData::class, 'db'))->setValue(null, $this->rDb);
 		(new ReflectionProperty(OverviewLibrary::class, 'db'))->setValue(null, $this->rDb);
+		(new ReflectionProperty(OverviewSources::class, 'db'))->setValue(null, $this->rDb);
 		array_map('unlink', glob(CACHE_TMP_PATH . 'overview_*') ?: []);
 	}
 
@@ -54,6 +57,7 @@ final class OverviewTest extends TestCase {
 		$GLOBALS['db'] = $this->rBefore['db'];
 		(new ReflectionProperty(OverviewData::class, 'db'))->setValue(null, null);
 		(new ReflectionProperty(OverviewLibrary::class, 'db'))->setValue(null, null);
+		(new ReflectionProperty(OverviewSources::class, 'db'))->setValue(null, null);
 		OverviewLibrary::useFetcher(null);
 		array_map('unlink', glob(CACHE_TMP_PATH . 'overview_*') ?: []);
 	}
@@ -383,5 +387,90 @@ final class OverviewTest extends TestCase {
 		$this->assertNull(OverviewLibrary::parseTrending('{"status_message":"Invalid API key"}', 'movie'));
 		$this->assertNull(OverviewLibrary::parseTrending('<html>', 'tv'));
 		$this->assertSame([], OverviewLibrary::parseTrending('{"results":[]}', 'tv'));
+	}
+
+	/** @return array{action:string,line:string,at:int} */
+	private static function switched(int $rAt, int $rFrom, int $rTo, string $rWhy): array {
+		return ['action' => 'SOURCE_SWITCH', 'line' => "source $rFrom -> source $rTo ($rWhy)", 'at' => $rAt];
+	}
+
+	public function testTheTimelineKnowsWhichSourcePlayedAndForHowLong(): void {
+		$rGot = OverviewSources::timeline([
+			self::switched(3600, 1, 2, 'no data from the source for 12 s'),
+			self::switched(4200, 2, 1, 'back to source 1, nobody watching'),
+			self::switched(8000, 1, 2, 'HTTP 407'),
+			['action' => 'STREAM_STOP', 'line' => '', 'at' => 9000],
+			['action' => 'STREAM_START', 'line' => '', 'at' => 20000],
+			self::switched(20010, 1, 3, 'source: Get "http://secret.example/u/p/1": net/http: timeout awaiting response headers'),
+			['action' => 'STREAM_FAILED', 'line' => 'http://secret.example/u/p/1', 'at' => 21010],
+		], 1, 0, 22010);
+		$this->assertSame([1 => ['no data' => 1, 'HTTP 407' => 1, 'timeout' => 1]], $rGot['fails'], 'going back is no failure');
+		$this->assertSame([1 => 3600 + 3800 + 10 + 1000, 2 => 600 + 1000, 3 => 1000], $rGot['seconds'], 'not the hours it was stopped');
+		$this->assertSame(1, $rGot['off']);
+		$this->assertSame([[], [2 => 500], 0], array_values(OverviewSources::timeline([], 2, 0, 500)));
+		$this->assertSame([], OverviewSources::timeline([], null, 0, 500)['seconds'], 'stopped all day');
+	}
+
+	public function testABackupIsCalledBetterOnlyWhenItPlayedLongEnough(): void {
+		$g = ['golive://a/1', 'golive://b/2', 'golive://c/3'];
+		$rAdvice = static fn (array $rFails, array $rSeconds, int $rOff = 0, ?array $rSources = null): array => OverviewSources::advice($rSources ?? $g, ['fails' => $rFails, 'seconds' => $rSeconds, 'off' => $rOff]);
+		$this->assertSame(['medium', 'Try source 2 first: no failure yet, but it played only 60 min.'], $rAdvice([1 => ['no data' => 14]], [1 => 82800, 2 => 3600]));
+		$this->assertSame(['medium', 'Put source 2 first: it played 4 h without a failure.'], $rAdvice([1 => ['no data' => 14]], [1 => 72000, 2 => 14400]));
+		$this->assertSame(['medium', 'Put source 3 first: it failed once in 12 h.'], $rAdvice([1 => ['no data' => 14], 3 => ['timeout' => 1]], [1 => 43200, 3 => 43200]));
+		$this->assertSame(['high', 'Find a new source. Source 2 was never tried.'], $rAdvice([1 => ['HTTP 407' => 7], 3 => ['HTTP 407' => 17]], [1 => 60, 3 => 40000]));
+		$this->assertSame(['high', 'Find a new source: every one of them fails.'], $rAdvice([1 => ['no data' => 9], 2 => ['no data' => 9], 3 => ['no data' => 9]], [1 => 9000, 2 => 9000, 3 => 9000]));
+		$this->assertSame(['medium', 'Replace source 3: a weak backup.'], $rAdvice([3 => ['HTTP 404' => 4]], [1 => 80000, 3 => 100]));
+		$this->assertSame('ok', $rAdvice([1 => ['HTTP 401' => 1]], [1 => 40000, 2 => 40000])[0]);
+		$this->assertSame(['high', 'It has one source: add a backup.'], $rAdvice([], [], 5, ['golive://a/1']));
+		$this->assertSame(['high', 'Only source 1 is golive://, so golive has nothing to switch to.'], $rAdvice([], [], 5, ['golive://a/1', 'http://b/2.m3u8']));
+		$this->assertSame(['high', 'Move its sources to golive://, which switches without going off air.'], $rAdvice([], [], 5, ['http://a/1', 'http://b/2']));
+		$this->assertSame(['high', 'Check its sources: none of them kept it on air.'], $rAdvice([], [], 5, ['http://a/1.m3u8', 'http://b/2.m3u8']));
+	}
+
+	public function testAChangedSourceListStartsCountingAnew(): void {
+		$this->assertSame(0, OverviewSources::shorterSince([1 => [self::switched(50, 1, 3, 'x')]], 3));
+		$this->assertSame(51, OverviewSources::shorterSince([1 => [self::switched(50, 4, 3, 'x'), self::switched(90, 1, 3, 'x')]], 3), 'the list had a fourth source');
+		[$rSeen, $rSince] = OverviewSources::remember([1 => 'a', 2 => 'b'], null, 100);
+		$this->assertSame([1 => 0, 2 => 0], $rSince, 'the first look trusts the whole day');
+		[$rSeen, $rSince] = OverviewSources::remember([1 => 'a', 2 => 'B', 3 => 'c'], $rSeen, 200);
+		$this->assertSame([1 => 0, 2 => 200, 3 => 200], $rSince);
+		[$rSeen, $rSince] = OverviewSources::remember([1 => 'a', 2 => 'B'], $rSeen, 300);
+		$this->assertSame([1 => 0, 2 => 200], $rSince);
+		$this->assertSame([1, 2], array_keys($rSeen), 'a deleted channel is forgotten');
+	}
+
+	public function testChannelSourcesAreReadFromTheLogWorstFirstAndCarryNoAddress(): void {
+		$g = static fn (int $n): string => json_encode(array_map(static fn (int $i): string => "golive://host$i.example/user/secret/$i", range(1, $n)));
+		$this->rDb->query("INSERT INTO `streams` (`id`, `type`, `direct_source`, `stream_display_name`, `stream_source`) VALUES (1, 1, 0, 'Weak first', ?), (2, 1, 0, 'Quiet', ?), (3, 1, 0, 'Once', ?), (4, 1, 0, 'Old way', ?), (5, 1, 0, 'Stopped', ?)", $g(2), $g(2), $g(2), json_encode(['http://a.example/u/p/1', 'http://b.example/u/p/2']), $g(2));
+		foreach ([1, 2, 3, 4] as $i) {
+			$this->rDb->query('INSERT INTO `streams_servers` (`stream_id`, `server_id`, `pid`, `current_source`) VALUES (?, 1, 9, ?)', $i, json_decode($g(2))[0]);
+		}
+		$this->rDb->query('INSERT INTO `streams_servers` (`stream_id`, `server_id`, `pid`) VALUES (5, 1, 0)');
+		$rLog = fn (int $rId, string $rAction, string $rLine, int $rAgo) => $this->rDb->query('INSERT INTO `streams_logs` (`stream_id`, `server_id`, `action`, `source`, `date`) VALUES (?, 1, ?, ?, ?)', $rId, $rAction, $rLine, self::NOW - $rAgo);
+		for ($i = 1; $i <= 8; $i++) {
+			$rLog(1, 'SOURCE_SWITCH', 'source 1 -> source 2 (no data from the source for 12 s)', $i * 9000);
+			$rLog(1, 'SOURCE_SWITCH', 'source 2 -> source 1 (back to source 1, nobody watching)', $i * 9000 - 6000);
+		}
+		$rLog(1, 'SOURCE_SWITCH', 'source 1 -> source 2 (HTTP 404)', 90000); // more than a day ago
+		$rLog(3, 'SOURCE_SWITCH', 'source 1 -> source 2 (HTTP 401)', 5000);
+		for ($i = 1; $i <= 4; $i++) {
+			$rLog(4, 'STREAM_FAILED', 'http://a.example/u/p/1', $i * 3000);
+		}
+		$rGot = OverviewSources::collect(self::NOW);
+		$this->assertSame([4, 1, 3], array_column($rGot['rows'], 'id'));
+		$this->assertSame(['high', 'medium', 'ok'], array_column($rGot['rows'], 'level'));
+		$this->assertSame(1, $rGot['quiet'], 'the stopped one is not counted');
+		$this->assertSame(['Source 1 failed 8 times (no data)'], $rGot['rows'][1]['what']);
+		$this->assertSame('Put source 2 first: it played 13 h without a failure.', $rGot['rows'][1]['advice']);
+		$this->assertSame([4, []], [$rGot['rows'][0]['off'], $rGot['rows'][0]['what']]);
+		$this->assertStringNotContainsString('example', json_encode($rGot));
+
+		// the admin puts source 2 first: the old counts name other places
+		array_map('unlink', glob(CACHE_TMP_PATH . 'overview_sources*') ?: []);
+		$this->rDb->query('UPDATE `streams` SET `stream_source` = ? WHERE `id` = 1', json_encode(array_reverse(json_decode($g(2)))));
+		$this->assertSame([4, 3], array_column(OverviewSources::collect(self::NOW + 60)['rows'], 'id'));
+
+		SettingsManager::set(['save_restart_logs' => 0]);
+		$this->assertNull(OverviewSources::collect(self::NOW));
 	}
 }

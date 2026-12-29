@@ -13,7 +13,7 @@ use XcVm\Public\Controllers\Admin\DashboardController;
  * Everything on the Overview page that changes slowly, in one answer
  * (`api?action=overview_data`, polled every minute): the service checks, the
  * panel's own notices, lines by expiry, the channels' state and restarts,
- * provider accounts near their limit, sources golive found looping and
+ * provider accounts near their limit, how the channels' sources behaved, sources golive found looping and
  * connections by country.
  *
  * Read-only. Each part is read on its own: one that fails comes back null and
@@ -54,6 +54,7 @@ final class OverviewData {
 		$rAccounts = self::part(static fn (): array => self::accountLoad(self::accountRows(), $rProviders ?? [], $rNow));
 		$rLoops = self::part(static fn (): array => self::loopRows($rNow));
 		$rMixed = self::part(static fn (): array => self::mixedRows());
+		$rSources = self::part(static fn (): ?array => OverviewSources::collect($rNow));
 		$rNames = GeoReference::countryCodes();
 		$rNowCountries = self::part(static fn (): array => self::topCountries(self::countriesNow(), $rNames));
 		$rWeek = self::part(static function () use ($rNow, $rNames): ?array {
@@ -68,6 +69,7 @@ final class OverviewData {
 			'lines' => $rLines,
 			'streams' => $rStreams,
 			'restarts' => $rRestarts,
+			'sources' => $rSources,
 			'countries' => ['now' => $rNowCountries, 'week' => $rWeek, 'week_on' => (bool) SettingsManager::get('save_closed_connection')],
 			'logging' => (bool) SettingsManager::get('save_restart_logs'),
 		];
