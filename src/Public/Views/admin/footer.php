@@ -317,6 +317,201 @@ $xmBare  = $xmSetup || isset($_GET['modal']);
 </script>
 <?php endif; ?>
 
+<?php if (isset($_GET['modal'])): ?>
+<script>
+    // Inside a popup, a link to another page of the panel stays a popup page (no menu, no top bar).
+    document.addEventListener('click', function(e) {
+        var link = e.target.closest && e.target.closest('a[href]');
+        if (!link || window.parent === window || link.target === '_blank') {
+            return;
+        }
+        var href = link.getAttribute('href');
+        if (/^(?:\.\/)?(stream|created_channel|movie|episode|serie|radio|line|mag|enigma|user|stream_view|server_view|live_connections)\?/.test(href) && !/[?&]modal=1/.test(href)) {
+            link.setAttribute('href', href + '&modal=1');
+        }
+    }, true);
+</script>
+<?php endif; ?>
+
+<?php if (!$xmBare): ?>
+<!-- Working through a list without leaving it:
+     - a name in a list opens its page in a popup (its edit form where the name
+       led to one); Ctrl/middle click still opens a new tab;
+     - the edit popups of the lists get "Previous", "Next" and "Save and next",
+       in the order of the rows on the page. -->
+<script>
+    (function() {
+        var EDIT = { streams: 'stream', created_channels: 'created_channel', movies: 'movie', series: 'serie', radios: 'radio', lines: 'line', mags: 'mag', enigmas: 'enigma', users: 'user' };
+        var list = window.location.pathname.split('/').pop().replace(/\.php$/, '');
+        if (!EDIT[list] && list !== 'episodes') {
+            return;
+        }
+        var text = {
+            prev: <?= json_encode($language::get('prev'), JSON_HEX_TAG); ?>,
+            next: <?= json_encode($language::get('next'), JSON_HEX_TAG); ?>,
+            saveNext: <?= json_encode($language::get('save_and_next'), JSON_HEX_TAG); ?>,
+            unsaved: <?= json_encode($language::get('unsaved_changes_lost'), JSON_HEX_TAG); ?>
+        };
+
+        // ---- names ----
+        document.addEventListener('click', function(e) {
+            var link = e.target.closest && e.target.closest('table.dataTable tbody a[href]');
+            if (!link || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || link.target === '_blank' || link.classList.contains('js-frame-link') || link.classList.contains('js-servers-link')) {
+                return;
+            }
+            var page = /^(?:\.\/)?(stream_view|serie|line|mag|enigma|user)\?id=(\d+)$/.exec(link.getAttribute('href'));
+            if (!page) {
+                return;
+            }
+            // This list's own edit form: through the row's Edit, so it gets the buttons below.
+            if (page[1] === EDIT[list]) {
+                var own = document.querySelector('table.dataTable tbody .js-edit[data-id="' + page[2] + '"]');
+                if (own) {
+                    e.preventDefault();
+                    own.click();
+                    return;
+                }
+            }
+            // Anything else in the shared page popup (above), which listens for this class.
+            link.setAttribute('data-title', (link.querySelector('.fw-medium') || link).textContent.trim());
+            link.classList.add('js-frame-link');
+        }, true);
+
+        // ---- edit popups ----
+        var frame = document.getElementById('frame-src') || document.getElementById('edit-frame');
+        var modal = frame && frame.closest('.modal');
+        if (!modal || !EDIT[list]) {
+            return;
+        }
+        var ids = [], at = -1, goNext = false, touched = false, before = null;
+
+        function button(cls, icon, label, after) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'btn btn-sm ' + cls;
+            var i = document.createElement('i');
+            i.className = 'icon-base ti icon-sm ' + icon + (after ? ' ms-1' : ' me-1');
+            b.append(after ? label : i, after ? i : label);
+            return b;
+        }
+        var bar = document.createElement('div');
+        bar.className = 'd-flex align-items-center gap-2 ms-auto me-10 d-none';
+        var prev = button('btn-label-secondary', 'tabler-chevron-left', text.prev);
+        var count = document.createElement('small');
+        count.className = 'text-body-secondary text-nowrap';
+        var next = button('btn-label-secondary', 'tabler-chevron-right', text.next, true);
+        var save = button('btn-primary', 'tabler-chevrons-right', text.saveNext, true);
+        bar.append(prev, count, next, save);
+        modal.querySelector('.modal-header').insertBefore(bar, modal.querySelector('.modal-header .btn-close'));
+
+        // The form the popup shows now, when it is this list's edit form.
+        function shownId() {
+            var m = new RegExp('(?:^|/)' + EDIT[list] + '\\?(?:.*&)?id=(\\d+)(?:&|$)').exec(frame.getAttribute('src') || '');
+            return m ? m[1] : null;
+        }
+        function form() {
+            try {
+                return frame.contentDocument.querySelector('form[id$="-form"]');
+            } catch (err) {
+                return null;
+            }
+        }
+        function values(f) {
+            var all = [];
+            new FormData(f).forEach(function(v, k) {
+                all.push(k + '=' + (typeof v === 'string' ? v : v.name + ':' + v.size));
+            });
+            return all.join('\n');
+        }
+        function changed() {
+            var f = form();
+            return !!f && (touched || (before !== null && before !== values(f)));
+        }
+        function show() {
+            at = ids.indexOf(shownId());
+            bar.classList.toggle('d-none', at < 0 || ids.length < 2);
+            count.textContent = (at + 1) + ' / ' + ids.length;
+            prev.disabled = at <= 0;
+            next.disabled = save.disabled = at < 0 || at >= ids.length - 1;
+        }
+        function open(step) {
+            var id = ids[at + step];
+            if (!id) {
+                return;
+            }
+            var src = frame.getAttribute('src').replace(/([?&]id=)\d+/, '$1' + id);
+            var edit = document.querySelector('table.dataTable tbody .js-edit[data-id="' + id + '"]');
+            var title = modal.querySelector('.modal-title');
+            if (edit && edit.getAttribute('data-user') !== null) {
+                title.textContent = title.textContent.split(': ')[0] + ': ' + edit.getAttribute('data-user');
+            }
+            goNext = false;
+            frame.src = src;
+            show();
+        }
+        function leave(step) {
+            if (!changed() || window.confirm(text.unsaved)) {
+                open(step);
+            }
+        }
+        modal.addEventListener('show.bs.modal', function() {
+            ids = Array.from(new Set(Array.from(document.querySelectorAll('table.dataTable tbody .js-edit[data-id]'), function(b) {
+                return b.getAttribute('data-id');
+            })));
+            show();
+        });
+        prev.addEventListener('click', function() {
+            leave(-1);
+        });
+        next.addEventListener('click', function() {
+            leave(1);
+        });
+        save.addEventListener('click', function() {
+            var f = form();
+            var submit = f && f.querySelector('[type="submit"]:not([disabled])');
+            if (submit) {
+                goNext = true;
+                submit.click();
+            }
+        });
+        // What the form held is read at the first touch, when its own scripts are done filling it.
+        frame.addEventListener('load', function() {
+            touched = false;
+            before = null;
+            goNext = false;
+            var doc;
+            try {
+                doc = frame.contentDocument;
+            } catch (err) {
+                return;
+            }
+            if (!doc || !form()) {
+                return;
+            }
+            ['pointerdown', 'keydown'].forEach(function(type) {
+                doc.addEventListener(type, function(e) {
+                    goNext = false; // back in the form: a refused save no longer goes on
+                    if (before === null && form()) {
+                        before = values(form());
+                    }
+                    // Trees, tables and buttons write their values into the form only on save.
+                    if (type === 'pointerdown' && e.target.closest && !e.target.matches('input, select, textarea') && e.target.closest('.jstree a, .jstree i, form table tbody, form button:not([data-bs-toggle]):not([type="submit"])')) {
+                        touched = true;
+                    }
+                }, true);
+            });
+        });
+        // Saved with "Save and next": before the shared listener below, which closes the popup.
+        window.addEventListener('message', function(e) {
+            if (e.data === 'xcModalSaved' && e.source === frame.contentWindow && goNext && at < ids.length - 1) {
+                e.stopImmediatePropagation();
+                open(1);
+            }
+        });
+    })();
+</script>
+<?php endif; ?>
+
 <?php if (!$xmBare): ?>
 <!-- Long pages (a table of 1000 rows): one button goes to the bottom of the
      page, and back to the top once past the middle. Shown only on a page
