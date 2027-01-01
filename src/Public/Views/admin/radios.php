@@ -137,6 +137,8 @@ LayoutRenderer::renderFooter('admin');
             '4': ['info', 'ON DEMAND'],
             '5': ['dark', 'DIRECT SOURCE']
         };
+        // The "+1" of the Server column: footer.php asks this table for the channel's servers.
+        window.xcServersTable = { id: 'radios', status: STREAM };
         var selected = {};
         var updateBulk = function() {
             var n = Object.keys(selected).length,
@@ -219,7 +221,7 @@ LayoutRenderer::renderFooter('admin');
                         }
                         var html = row.server_url ? '<a href="' + esc(row.server_url) + '" class="text-body">' + esc(d) + '</a>' : esc(d);
                         if (row.server_count > 1) {
-                            html += ' <a href="radios?stream_id=' + encodeURIComponent(row.id) + '" class="badge bg-label-info">+' + (row.server_count - 1) + '</a>';
+                            html += ' <a href="stream_view?id=' + encodeURIComponent(row.id) + '" class="badge bg-label-info js-servers-link" data-id="' + esc(row.id) + '">+' + (row.server_count - 1) + '</a>';
                         }
                         if (row.server_offline) {
                             html += ' <i class="icon-base ti tabler-alert-triangle text-danger" title="Server offline"></i>';

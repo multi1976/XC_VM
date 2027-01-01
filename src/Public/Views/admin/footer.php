@@ -178,6 +178,146 @@ $xmBare  = $xmSetup || isset($_GET['modal']);
 <?php endif; ?>
 
 <?php if (!$xmBare): ?>
+<!-- The servers a channel runs on: the "+1" of a list's Server column
+     (class "js-servers-link") opens them here, one row per server, from the
+     list's own table data (window.xcServersTable: its id, its status names).
+     Without script, or with Ctrl/middle click, the link opens the channel's
+     page, which lists them too. -->
+<div class="modal fade" id="xcServersModal" tabindex="-1" aria-labelledby="xcServersTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header pb-4">
+                <h5 class="modal-title mb-0" id="xcServersTitle"></h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-0">
+                <div class="table-responsive">
+                    <table class="table mb-0">
+                        <thead>
+                            <tr>
+                                <th><?= $language::get('server'); ?></th>
+                                <th><?= $language::get('status'); ?></th>
+                                <th class="text-center"><?= $language::get('connections'); ?></th>
+                                <th class="js-servers-source"><?= $language::get('source'); ?></th>
+                            </tr>
+                        </thead>
+                        <tbody id="xcServersRows"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    (function() {
+        var modal = document.getElementById('xcServersModal');
+        var body = document.getElementById('xcServersRows');
+        var asked = 0;
+        var text = {
+            title: <?= json_encode($language::get('servers'), JSON_HEX_TAG); ?>,
+            loading: <?= json_encode($language::get('loading'), JSON_HEX_TAG); ?>,
+            error: <?= json_encode($language::get('error_occured'), JSON_HEX_TAG); ?>
+        };
+        // Names and hosts come from the panel's data: text nodes only, never HTML.
+        function el(tag, cls, content) {
+            var node = document.createElement(tag);
+            node.className = cls || '';
+            if (content != null) {
+                node.textContent = content;
+            }
+            return node;
+        }
+        function note(content) {
+            var cell = el('td', 'text-center text-body-secondary py-4', content);
+            cell.colSpan = 4;
+            var line = el('tr');
+            line.appendChild(cell);
+            body.replaceChildren(line);
+        }
+        function uptime(sec) {
+            var two = function(n) {
+                return (n < 10 ? '0' : '') + n;
+            };
+            var d = Math.floor(sec / 86400), h = Math.floor(sec / 3600) % 24, m = Math.floor(sec / 60) % 60;
+            return d > 0 ? two(d) + 'd ' + two(h) + 'h ' + two(m) + 'm' : two(h) + 'h ' + two(m) + 'm ' + two(Math.floor(sec) % 60) + 's';
+        }
+        function serverRow(row, names) {
+            var line = el('tr');
+            var server = el('td');
+            var name = row.server_url ? el('a', 'text-body', row.server_name) : el('span', '', row.server_name || '—');
+            if (row.server_url) {
+                name.href = row.server_url;
+            }
+            server.appendChild(name);
+            if (row.server_offline) {
+                var icon = el('i', 'icon-base ti tabler-alert-triangle text-danger ms-1');
+                icon.title = 'Server offline';
+                server.appendChild(icon);
+            }
+            line.appendChild(server);
+
+            var state = names[String(row.status)] || ['secondary', ''];
+            var status = el('td', 'text-nowrap');
+            status.appendChild(el('span', 'badge bg-label-' + state[0], state[1]));
+            if (row.status === 1 && row.uptime != null) {
+                status.appendChild(el('small', 'text-body-secondary ms-2', uptime(row.uptime)));
+            }
+            line.appendChild(status);
+            line.appendChild(el('td', 'text-center', Number(row.clients || 0).toLocaleString()));
+
+            // "loop: <server>": taken from that server; else the provider's host.
+            var from = String(row.source_host || row.source_label || '');
+            var loop = /^loop: /.test(from);
+            var source = el('td', 'js-servers-source');
+            if (from !== '') {
+                source.appendChild(el('i', 'icon-base ti icon-sm me-1 text-body-secondary ' + (loop ? 'tabler-server' : 'tabler-world')));
+                source.appendChild(document.createTextNode(loop ? from.slice(6) : from));
+            }
+            line.appendChild(source);
+            return line;
+        }
+        document.addEventListener('click', function(e) {
+            var link = e.target.closest && e.target.closest('a.js-servers-link');
+            var table = window.xcServersTable;
+            if (!link || !table || !window.bootstrap || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) {
+                return;
+            }
+            e.preventDefault();
+            var mine = ++asked;
+            document.getElementById('xcServersTitle').textContent = text.title;
+            note(text.loading + '…');
+            bootstrap.Modal.getOrCreateInstance(modal).show();
+            fetch('./table?id=' + table.id + '&single=true&start=0&length=250&stream_id=' + encodeURIComponent(link.getAttribute('data-id')) + (table.params ? '&' + table.params : ''), {
+                credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            }).then(function(r) {
+                return r.json();
+            }).then(function(d) {
+                if (mine !== asked) {
+                    return; // another channel was opened meanwhile
+                }
+                var rows = d.data;
+                document.getElementById('xcServersTitle').textContent = text.title + ': ' + rows[0].title;
+                body.replaceChildren.apply(body, rows.map(function(row) {
+                    return serverRow(row, table.status);
+                }));
+                // Films have no source to show.
+                var sourced = rows.some(function(row) {
+                    return row.source_host || row.source_label;
+                });
+                modal.querySelectorAll('.js-servers-source').forEach(function(cell) {
+                    cell.classList.toggle('d-none', !sourced);
+                });
+            }).catch(function() {
+                if (mine === asked) {
+                    note(text.error);
+                }
+            });
+        });
+    })();
+</script>
+<?php endif; ?>
+
+<?php if (!$xmBare): ?>
 <!-- Long pages (a table of 1000 rows): one button goes to the bottom of the
      page, and back to the top once past the middle. Shown only on a page
      more than two windows long. -->

@@ -231,6 +231,8 @@ LayoutRenderer::renderFooter('admin');
             '6': ['primary', 'Converting'],
             '7': ['danger', 'Proxy Down']
         };
+        // The "+1" of the Server column: footer.php asks this table for the channel's servers.
+        window.xcServersTable = { id: 'streams', status: STREAM, params: 'created=true' };
         var pad = function(n) {
             return (n < 10 ? '0' : '') + n;
         };
@@ -376,7 +378,7 @@ LayoutRenderer::renderFooter('admin');
                         }
                         var html = row.server_url ? '<a href="' + esc(row.server_url) + '" class="text-body">' + esc(d) + '</a>' : esc(d);
                         if (row.server_count > 1) {
-                            html += ' <a href="streams?stream_id=' + encodeURIComponent(row.id) + '" class="badge bg-label-info">+' + (row.server_count - 1) + '</a>';
+                            html += ' <a href="stream_view?id=' + encodeURIComponent(row.id) + '" class="badge bg-label-info js-servers-link" data-id="' + esc(row.id) + '">+' + (row.server_count - 1) + '</a>';
                         }
                         if (row.server_offline) {
                             html += ' <i class="icon-base ti tabler-alert-triangle text-danger" title="Server offline"></i>';
