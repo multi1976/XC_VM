@@ -1,10 +1,14 @@
 <?php
 
 use PHPUnit\Framework\TestCase;
+use XcVm\Core\Cluster\NodeRole;
 use XcVm\Core\Module\SourceDriverRegistry;
 use XcVm\Domain\Stream\StreamProcess;
 use XcVm\Domain\Stream\StreamSource;
+use XcVm\Module\Golive\GoliveClockCommand;
 use XcVm\Module\Golive\GoliveDriver;
+use XcVm\Module\Golive\GoliveFailover;
+use XcVm\Module\Golive\GoliveStatusCronJob;
 
 /**
  * The golive module's source driver: discovery from its real module.json,
@@ -37,7 +41,12 @@ final class GoliveDriverTest extends TestCase {
 		exec('rm -rf ' . escapeshellarg((string) self::$root));
 	}
 
+	protected function setUp(): void {
+		NodeRole::useMainBuild(true);
+	}
+
 	protected function tearDown(): void {
+		NodeRole::useMainBuild(null);
 		if (is_resource($this->server)) {
 			proc_terminate($this->server);
 			proc_close($this->server);
@@ -127,6 +136,62 @@ final class GoliveDriverTest extends TestCase {
 		file_put_contents(CREATED_PATH . '91_.create', (string) getmypid());
 		$this->assertFalse(GoliveDriver::building(91), 'a pid that is not the channel\'s builder does not count');
 		unlink(CREATED_PATH . '91_.create');
+	}
+
+	/** A load balancer (0.9): the channel's rows come from the node's own copy, never from MAIN's database. */
+	public function testRunsOnALoadBalancerWithoutMainsDatabase(): void {
+		NodeRole::useMainBuild(false);
+		SourceDriverRegistry::reset();
+		SourceDriverRegistry::discover(self::$root);
+		$rSources = ['golive://backup.example/2.ts', 'golive://prov.example/live/u/p/77.ts'];
+		$this->assertTrue(SourceDriverRegistry::supportsLoadBalancer($rSources[1]));
+		$this->assertNull(SourceDriverRegistry::for('playout://91/1800000000'), 'a created channel stays on concat there');
+
+		$rAsked = [];
+		StreamSource::useLoader(static function (string $rKind, int $rId) use ($rSources, &$rAsked) {
+			$rAsked[] = $rKind;
+			return match ($rKind) {
+				'server' => $rId === 77 ? ['on_demand' => 1] : null,
+				'source' => ['stream_source' => json_encode($rSources)],
+				default  => null,
+			};
+		});
+		try {
+			$argv = (new GoliveDriver())->buildArgv($this->ctx(77));
+			$this->assertSame(GoliveDriver::binaryPath(), $argv[0]);
+			$rCfg = json_decode(file_get_contents(GoliveDriver::configPath(77)), true);
+			$this->assertSame('source 2', $rCfg['label'], 'the panel\'s number of the source, from the node\'s copy');
+			$this->assertSame('auto', $rCfg['clock_repair']);
+			$this->assertArrayNotHasKey('failover', $rCfg);
+			$this->assertNull(GoliveFailover::forStream(77, $rSources[1], time()));
+			$this->assertSame('auto', GoliveClockCommand::mode(77));
+			$this->assertTrue((new GoliveDriver())->available(77, $rSources[1]), 'on demand: no probe before the viewer\'s start');
+			$this->assertSame([], array_diff($rAsked, ['server', 'source']));
+
+			// a channel that left the node: its config holds the provider account
+			$rGone = GoliveDriver::configPath(78);
+			copy(GoliveDriver::configPath(77), $rGone);
+			$rNow = time();
+			$this->assertSame(0, GoliveStatusCronJob::cleanNode($rNow), 'not at once');
+			touch($rGone, $rNow - GoliveStatusCronJob::NODE_KEEP);
+			touch(GoliveDriver::configPath(77), $rNow - GoliveStatusCronJob::NODE_KEEP);
+			$this->assertSame(1, GoliveStatusCronJob::cleanNode($rNow));
+			$this->assertFileDoesNotExist($rGone);
+			$this->assertFileExists(GoliveDriver::configPath(77), 'still assigned here');
+		} finally {
+			StreamSource::useLoader(null);
+		}
+	}
+
+	public function testPutsBackTheExecutableBitAnArchiveDropped(): void {
+		chmod(GoliveDriver::binaryPath(), 0644);
+		try {
+			(new GoliveDriver())->buildArgv($this->ctx(77));
+			clearstatcache();
+			$this->assertTrue(is_executable(GoliveDriver::binaryPath()));
+		} finally {
+			chmod(GoliveDriver::binaryPath(), 0755);
+		}
 	}
 
 	public function testACreatedChannelTakesTheEngineOnlyThroughPlayout(): void {

@@ -22,7 +22,7 @@ class GoliveModule extends BaseModule {
 	}
 
 	public function getVersion(): string {
-		return '0.8.4';
+		return '0.9.0';
 	}
 
 	public function registerCommands(CommandRegistry $registry): void {
@@ -43,10 +43,7 @@ class GoliveModule extends BaseModule {
 	#[ListensTo(StreamsDeletedEvent::class)]
 	public function onStreamsDeleted(StreamsDeletedEvent $event): void {
 		foreach ($event->streamIds as $rID) {
-			@unlink(GoliveDriver::configPath((int) $rID));
-			@unlink(GoliveDriver::statusPath((int) $rID));
-			@unlink(GoliveDriver::statusPath((int) $rID) . '.seen');
-			@unlink(GoliveDriver::backPath((int) $rID));
+			GoliveDriver::removeFiles((int) $rID);
 		}
 		try {
 			$rIds = implode(',', array_map('intval', $event->streamIds));

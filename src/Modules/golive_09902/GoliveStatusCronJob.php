@@ -7,17 +7,19 @@ use XcVm\Cli\CronTrait;
 use XcVm\Core\Cluster\NodeRole;
 use XcVm\Domain\Stream\ConnectionTracker;
 use XcVm\Domain\Stream\StreamProcess;
+use XcVm\Domain\Stream\StreamSource;
 use XcVm\Infrastructure\Database\DatabaseAware;
 use XcVm\Infrastructure\Redis\RedisManager;
 
 /**
- * `cron:golive_status` — every minute, MAIN only: what golive's engines said
+ * `cron:golive_status` — every minute. On MAIN: what golive's engines said
  * about their sources (TMP_PATH golive/<id>.status.json, golive 0.5). A
  * switch to another source goes to the stream log (SOURCE_SWITCH, once), and
  * the panel's current source follows the source the engine plays, so Manage
  * Streams shows the right one. A loop found on a source (0.7.1) goes to the
  * stream log too (SOURCE_LOOP when it starts, SOURCE_LOOP_END when it is over),
- * where Overview finds it. Runs as xc_vm.
+ * where Overview finds it. On a load balancer (0.9) it only removes the files
+ * of channels that left the node. Runs as xc_vm.
  */
 class GoliveStatusCronJob implements CommandInterface {
 	use CronTrait;
@@ -39,12 +41,43 @@ class GoliveStatusCronJob implements CommandInterface {
 		if (!$this->assertRunAsXcVm()) {
 			return 1;
 		}
+		if (!NodeRole::mainBuild()) {
+			self::cleanNode(time());
+			return 0;
+		}
 		if (!NodeRole::isMain()) {
 			return 0;
 		}
 		$this->initCron('XC_VM[golive status]');
 		self::report();
 		return 0;
+	}
+
+	/** How long a channel's files stay on a load balancer that no longer runs it. */
+	public const NODE_KEEP = 86400;
+
+	/**
+	 * On a load balancer: the files of channels that left this node. The config
+	 * holds the provider account, and the stream's deletion is only heard on MAIN.
+	 * Returns how many channels were cleaned.
+	 */
+	public static function cleanNode(int $rNow): int {
+		$rCleaned = 0;
+		foreach (glob(TMP_PATH . 'golive/*.json') ?: [] as $rFile) {
+			if (!preg_match('~/(\d+)\.json$~', $rFile, $m) || $rNow - (int) @filemtime($rFile) < self::NODE_KEEP) {
+				continue;
+			}
+			try {
+				$rGone = StreamSource::serverRow((int) $m[1]) === null;
+			} catch (\Throwable) {
+				continue; // not known: keep them
+			}
+			if ($rGone) {
+				GoliveDriver::removeFiles((int) $m[1]);
+				$rCleaned++;
+			}
+		}
+		return $rCleaned;
 	}
 
 	/** Every engine's status file: returns how many switches were logged now. */

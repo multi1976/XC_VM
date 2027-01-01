@@ -2,10 +2,10 @@
 
 namespace XcVm\Module\Golive;
 
+use XcVm\Core\Cluster\NodeRole;
 use XcVm\Core\Module\SourceDriverInterface;
 use XcVm\Domain\Stream\PlayoutPrep;
 use XcVm\Domain\Stream\StreamSource;
-use XcVm\Infrastructure\Database\DatabaseAware;
 use XcVm\Streaming\Health\ProcessChecker;
 
 /**
@@ -25,15 +25,18 @@ use XcVm\Streaming\Health\ProcessChecker;
  * the engine plays the items `console.php created` prepared (CREATED_PATH
  * <id>_.info, cards included) in a loop, from where the clock started at
  * <epoch> says the channel is. Core picks this source itself.
+ *
+ * On a load balancer (0.9) the engine reads the provider from that node. Such a
+ * node may have no way to MAIN's database (cluster mode 2), so everything here
+ * comes from StreamSource, which answers from the node's own copy there.
  */
 final class GoliveDriver implements SourceDriverInterface {
-	use DatabaseAware;
-
 	public const BINARY = 'xcvm-golive';
 	private const SCHEMES = ['golive' => 'http', 'golives' => 'https'];
 
 	public function schemes(): array {
-		return [...array_keys(self::SCHEMES), 'playout'];
+		// a created channel on a load balancer keeps playing through ffmpeg's concat
+		return NodeRole::mainBuild() ? [...array_keys(self::SCHEMES), 'playout'] : array_keys(self::SCHEMES);
 	}
 
 	public function binary(): string {
@@ -41,7 +44,7 @@ final class GoliveDriver implements SourceDriverInterface {
 	}
 
 	public function buildArgv(array $ctx): array {
-		$rPlayout = PlayoutPrep::parseUrl((string) $ctx['url']);
+		$rPlayout = self::playoutOf((string) $ctx['url']);
 		if ($rPlayout !== null) {
 			return $this->playoutArgv($ctx, $rPlayout);
 		}
@@ -49,6 +52,8 @@ final class GoliveDriver implements SourceDriverInterface {
 		if ($rUpstream === null) {
 			throw new \InvalidArgumentException('not a valid golive:// or golives:// URL');
 		}
+		// a load balancer gets the module's files without install()
+		self::ensureExecutable();
 		$rHls = $ctx['hls'];
 		$argv = [
 			self::binaryPath(),
@@ -76,12 +81,13 @@ final class GoliveDriver implements SourceDriverInterface {
 	 * first packets are read, then the connection is closed.
 	 */
 	public function available(int $streamId, string $url): bool {
-		$rPlayout = PlayoutPrep::parseUrl($url);
+		$rPlayout = self::playoutOf($url);
 		if ($rPlayout !== null) {
 			// not while the channel is being built: its files are being rewritten
 			return is_executable(self::binaryPath()) && !self::building($rPlayout['id']) && self::playoutItems($rPlayout['id']) !== [];
 		}
 		$rUpstream = self::upstream($url);
+		self::ensureExecutable();
 		if ($rUpstream === null || !is_executable(self::binaryPath())) {
 			return false;
 		}
@@ -104,10 +110,20 @@ final class GoliveDriver implements SourceDriverInterface {
 		return self::looksLikeTs($rUpstream, $rFetch);
 	}
 
+	/**
+	 * The channel and epoch of a playout:// URL. Null too on a core without
+	 * playout channels, as the load balancers' is.
+	 *
+	 * @return array{id:int,epoch:int}|null
+	 */
+	private static function playoutOf(string $url): ?array {
+		return class_exists(PlayoutPrep::class) ? PlayoutPrep::parseUrl($url) : null;
+	}
+
 	/** Whether the channel is on demand on this server (started by its first viewer). */
 	private static function onDemand(int $streamId): bool {
 		try {
-			return (bool) self::db()->fetchValue('SELECT `on_demand` FROM `streams_servers` WHERE `stream_id` = ? AND `server_id` = ?', $streamId, defined('SERVER_ID') ? SERVER_ID : 0);
+			return defined('SERVER_ID') && !empty(StreamSource::serverRow($streamId)['on_demand']);
 		} catch (\Throwable) {
 			return false;
 		}
@@ -233,6 +249,15 @@ final class GoliveDriver implements SourceDriverInterface {
 	/** Where the panel asks the engine to go back to a source of its list (0.8: back to source 1 when nobody watches). */
 	public static function backPath(int $streamId): string {
 		return TMP_PATH . 'golive/' . $streamId . '.back';
+	}
+
+	/** The fetch-option and status files of a channel. */
+	public static function removeFiles(int $streamId): void {
+		foreach ([self::configPath($streamId), self::statusPath($streamId), self::statusPath($streamId) . '.seen', self::backPath($streamId)] as $rFile) {
+			if (is_file($rFile)) {
+				@unlink($rFile);
+			}
+		}
 	}
 
 	/** @param array{sources: list<array{url:string,label:string}>, label: string}|null $failover */

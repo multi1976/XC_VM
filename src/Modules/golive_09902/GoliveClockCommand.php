@@ -3,6 +3,7 @@
 namespace XcVm\Module\Golive;
 
 use XcVm\Cli\CommandInterface;
+use XcVm\Core\Cluster\NodeRole;
 use XcVm\Infrastructure\Database\DatabaseAware;
 
 /**
@@ -27,6 +28,10 @@ class GoliveClockCommand implements CommandInterface {
 	}
 
 	public function execute(array $rArgs): int {
+		if (!NodeRole::mainBuild()) {
+			fwrite(STDERR, "golive:clock runs on the main server; a load balancer's channels are all on auto\n");
+			return 1;
+		}
 		$rArgs = array_values(array_filter($rArgs, static fn ($a): bool => !str_starts_with((string) $a, '-')));
 		if ($rArgs === []) {
 			$rRows = self::db()->fetchAll('SELECT `stream_id`, `clock_repair` FROM `golive_options` WHERE `clock_repair` <> ? ORDER BY `stream_id`', 'auto') ?: [];
@@ -52,8 +57,11 @@ class GoliveClockCommand implements CommandInterface {
 		return 0;
 	}
 
-	/** The channel's clock repair: auto unless set; auto too when the table is not there. */
+	/** The channel's clock repair: auto unless set; auto too when the table is not there, and on a load balancer. */
 	public static function mode(int $rStreamID): string {
+		if (!NodeRole::mainBuild()) {
+			return 'auto'; // golive_options is in MAIN's database
+		}
 		try {
 			$rMode = (string) self::db()->fetchValue('SELECT `clock_repair` FROM `golive_options` WHERE `stream_id` = ?', $rStreamID);
 		} catch (\Throwable) {

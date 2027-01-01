@@ -75,7 +75,7 @@ A created channel whose Transcoding Profile is **Playout - No Re-encode
   so films of any size and frame rate follow each other.
 - The channel's EPG counts each card as part of the film after it.
 
-Only on MAIN for now (the module is MAIN-only): on a load balancer the same
+Only on MAIN: on a load balancer the same
 prepared films play through ffmpeg's concat.
 
 ## Switching to another source inside the process (0.5)
@@ -239,6 +239,24 @@ cd /root/golive-src && git pull && bash src/Modules/golive_09902/update.sh
 
 Then restart the golive channels from the panel. Do not run `console.php
 status` for an update.
+
+## On a load balancer (0.9)
+
+The module's `environment` is `any` and its source drivers are allowed on load
+balancers, so installing or updating it on MAIN also sends it to every load
+balancer, and a channel with a golive source can be assigned straight to one: the
+engine runs there and reads the provider from there. MAIN carries no video.
+
+A load balancer in cluster mode 2 cannot read MAIN's database, so there:
+
+- the channel, its options and its source numbers come from the node's own copy;
+- reconnecting, the held picture and the clock repair (always `auto`) work as on MAIN;
+- golive does not switch sources by itself: Source Health's scores are on MAIN.
+  When the source stays away for 40 s the engine ends and the panel starts the
+  next source, as before 0.5;
+- a loop is written to the stream's errors, not to the stream log or Overview;
+- created channels keep playing through ffmpeg's concat;
+- `cron:golive_status` removes the files of channels that left the node a day ago.
 
 ## Build
 

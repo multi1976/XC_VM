@@ -2,6 +2,8 @@
 
 namespace XcVm\Module\Golive;
 
+use XcVm\Core\Cluster\NodeRole;
+use XcVm\Domain\Stream\StreamSource;
 use XcVm\Infrastructure\Database\DatabaseAware;
 
 /**
@@ -31,9 +33,7 @@ final class GoliveFailover {
 	/** "source N": where the URL sits in the channel's list (the panel's numbering), for the status file. */
 	public static function labelFor(int $rStreamId, string $rUrl): string {
 		try {
-			$db = self::db();
-			$db->query('SELECT `stream_source` FROM `streams` WHERE `id` = ?;', $rStreamId);
-			$rSources = json_decode((string) ($db->get_row()['stream_source'] ?? ''), true);
+			$rSources = json_decode((string) (StreamSource::sourceRow($rStreamId)['stream_source'] ?? ''), true);
 		} catch (\Throwable) {
 			return '';
 		}
@@ -47,7 +47,8 @@ final class GoliveFailover {
 	 * @return array{sources: list<array{url:string,label:string}>, label: string}|null
 	 */
 	public static function forStream(int $rStreamId, string $rUrl, int $rNow): ?array {
-		if (!class_exists('XcVm\\Module\\SourceHealth\\SourceProber')) {
+		// Source Health's scores are in MAIN's database, which a load balancer may not reach
+		if (!NodeRole::mainBuild() || !class_exists('XcVm\\Module\\SourceHealth\\SourceProber')) {
 			return null;
 		}
 		try {
